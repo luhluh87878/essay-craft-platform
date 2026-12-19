@@ -1,0 +1,804 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BookMarked,
+  Check,
+  Edit3,
+  Inbox,
+  Loader2,
+  MessageSquareText,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  CoachRole,
+  ExtractionProposal,
+  KnowledgeItem,
+  Language,
+  ReviewCategory,
+  ReviewSchedule,
+  VaultCategory,
+} from '../types';
+import {
+  acceptOrMergeProposal,
+  createKnowledgeItemWithSchedule,
+  deleteKnowledgeItemAndSchedule,
+  dismissProposal,
+  updateKnowledgeItem,
+} from '../services/firestoreService';
+import { transformLifeExperience } from '../services/apiClient';
+
+interface KnowledgeVaultViewProps {
+  language: Language;
+  ownerId: string | null;
+  knowledgeItems: KnowledgeItem[];
+  reviewSchedules: ReviewSchedule[];
+  proposals: ExtractionProposal[];
+  onRequireAuth: () => Promise<string | null>;
+  onOpenCoach: (role: CoachRole, snapshot?: string) => void;
+}
+
+const VAULT_CATEGORIES: { id: VaultCategory; label: string; desc: string }[] = [
+  {
+    id: 'personal_experience',
+    label: 'A. 個人經驗',
+    desc: '生活事件、學習經歷、興趣、觀察與反思',
+  },
+  {
+    id: 'reading_material',
+    label: 'B. 閱讀素材',
+    desc: '書籍、人物、歷史、文學作品與閱讀筆記',
+  },
+  {
+    id: 'perspective_material',
+    label: 'C. 觀點素材',
+    desc: '社會議題、教育、科技、人際關係與個人想法',
+  },
+  {
+    id: 'language_material',
+    label: 'D. 語言素材',
+    desc: '國文佳句、英文單字片語句型、修辭與表達方式',
+  },
+];
+
+const REVIEW_CATEGORY_OPTIONS: { id: ReviewCategory; label: string }[] = [
+  { id: 'zh_technique', label: '國文寫作技巧' },
+  { id: 'en_expression', label: '英文單字、片語與句型' },
+  { id: 'common_error', label: '個人常見錯誤' },
+  { id: 'great_expression', label: '優秀句子與段落' },
+  { id: 'personal_reading', label: '個人經驗及閱讀素材' },
+  { id: 'writing_concept', label: '寫作觀念與知識' },
+];
+
+export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
+  language,
+  ownerId,
+  knowledgeItems,
+  reviewSchedules,
+  proposals,
+  onRequireAuth,
+  onOpenCoach,
+}) => {
+  const [activeTab, setActiveTab] = useState<'vault' | 'inbox'>('vault');
+  const [categoryFilter, setCategoryFilter] = useState<VaultCategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showEditor, setShowEditor] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Material form fields
+  const [fTitle, setFTitle] = useState('');
+  const [fContent, setFContent] = useState('');
+  const [fVaultCat, setFVaultCat] = useState<VaultCategory>('personal_experience');
+  const [fReviewCat, setFReviewCat] = useState<ReviewCategory>('personal_reading');
+  const [fLang, setFLang] = useState<Language | 'both'>('both');
+  const [fTags, setFTags] = useState('');
+  const [fTopics, setFTopics] = useState('');
+  const [fArguments, setFArguments] = useState('');
+  const [fZhApp, setFZhApp] = useState('');
+  const [fEnApp, setFEnApp] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // AI Experience Transformer
+  const [transforming, setTransforming] = useState(false);
+  const [transformError, setTransformError] = useState<string | null>(null);
+  const [followUpQs, setFollowUpQs] = useState<string[]>([]);
+
+  // Proposal actions
+  const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
+
+  const pendingProposals = useMemo(
+    () => proposals.filter((p) => p.status === 'pending'),
+    [proposals]
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return knowledgeItems
+      .filter((item) => {
+        if (categoryFilter !== 'all' && item.vaultCategory !== categoryFilter)
+          return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.content.toLowerCase().includes(q) ||
+          item.tags.some((t) => t.toLowerCase().includes(q)) ||
+          item.applicableTopics.some((t) => t.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [knowledgeItems, categoryFilter, searchQuery]);
+
+  const openNewModal = (presetCat?: VaultCategory) => {
+    setEditingId(null);
+    setFTitle('');
+    setFContent('');
+    const cat = presetCat || 'personal_experience';
+    setFVaultCat(cat);
+    setFReviewCat(
+      cat === 'language_material'
+        ? language === 'zh'
+          ? 'zh_technique'
+          : 'en_expression'
+        : cat === 'perspective_material'
+        ? 'writing_concept'
+        : 'personal_reading'
+    );
+    setFLang('both');
+    setFTags('');
+    setFTopics('');
+    setFArguments('');
+    setFZhApp('');
+    setFEnApp('');
+    setFollowUpQs([]);
+    setTransformError(null);
+    setShowEditor(true);
+  };
+
+  const openEditModal = (item: KnowledgeItem) => {
+    setEditingId(item.id);
+    setFTitle(item.title);
+    setFContent(item.content);
+    setFVaultCat(item.vaultCategory);
+    setFReviewCat(item.reviewCategory);
+    setFLang(item.language);
+    setFTags(item.tags.join(', '));
+    setFTopics(item.applicableTopics.join(', '));
+    setFArguments(item.extensibleArguments.join('\n'));
+    setFZhApp(item.zhApplication || '');
+    setFEnApp(item.enApplication || '');
+    setFollowUpQs([]);
+    setTransformError(null);
+    setShowEditor(true);
+  };
+
+  const handleAiTransformExperience = async () => {
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+    if (fContent.trim().length < 15) {
+      setTransformError('請先寫下至少 15 字的真實生活經驗或閱讀筆記，AI 才能協助轉化（不會憑空捏造經歷）。');
+      return;
+    }
+    setTransforming(true);
+    setTransformError(null);
+    try {
+      const res = await transformLifeExperience({
+        title: fTitle.trim() || '個人經驗素材',
+        rawExperience: fContent.trim(),
+        languageFocus: fLang,
+      });
+      if (res.refinedContent) setFContent(res.refinedContent);
+      setFTags(res.tags.join(', '));
+      setFTopics(res.applicableTopics.join(', '));
+      setFArguments(res.extensibleArguments.join('\n'));
+      setFZhApp(res.zhApplication);
+      setFEnApp(res.enApplication);
+      setFollowUpQs(res.followUpQuestions || []);
+    } catch (err) {
+      setTransformError(
+        err instanceof Error ? err.message : 'AI 素材轉化失敗，請稍後重試。'
+      );
+    } finally {
+      setTransforming(false);
+    }
+  };
+
+  const handleSaveMaterial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid || !fTitle.trim() || !fContent.trim()) return;
+    setSaving(true);
+    try {
+      const tags = fTags
+        .split(/[,，、]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const applicableTopics = fTopics
+        .split(/[,，、]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const extensibleArguments = fArguments
+        .split(/\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      if (editingId) {
+        await updateKnowledgeItem(editingId, {
+          title: fTitle,
+          content: fContent,
+          vaultCategory: fVaultCat,
+          reviewCategory: fReviewCat,
+          language: fLang,
+          tags,
+          applicableTopics,
+          extensibleArguments,
+          zhApplication: fZhApp,
+          enApplication: fEnApp,
+        });
+      } else {
+        await createKnowledgeItemWithSchedule(uid, {
+          language: fLang,
+          vaultCategory: fVaultCat,
+          reviewCategory: fReviewCat,
+          title: fTitle,
+          content: fContent,
+          tags,
+          applicableTopics,
+          extensibleArguments,
+          zhApplication: fZhApp,
+          enApplication: fEnApp,
+          source: 'manual',
+        });
+      }
+      setShowEditor(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (item: KnowledgeItem) => {
+    const sched = reviewSchedules.find((s) => s.knowledgeItemId === item.id);
+    await deleteKnowledgeItemAndSchedule(item.id, sched?.id);
+  };
+
+  const handleAcceptProposal = async (prop: ExtractionProposal) => {
+    if (!ownerId) return;
+    setBusyProposalId(prop.id);
+    try {
+      const existing = prop.existingItemId
+        ? knowledgeItems.find((k) => k.id === prop.existingItemId)
+        : undefined;
+      const existingSched = existing
+        ? reviewSchedules.find((s) => s.knowledgeItemId === existing.id)
+        : undefined;
+      await acceptOrMergeProposal(
+        ownerId,
+        prop,
+        prop.proposedItem,
+        existing,
+        existingSched
+      );
+    } finally {
+      setBusyProposalId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-serif-zh text-2xl font-bold text-[#18181B]">
+            個人知識與素材資料庫
+          </h2>
+          <p className="text-xs sm:text-sm text-[#52525B] mt-1">
+            累積真實生活經驗、閱讀筆記、觀點思辨與國英語言表達，並自動連動至間隔複習排程。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenCoach('material', `目前共有 ${knowledgeItems.length} 份素材`)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E5E4DF] bg-white hover:bg-[#FAFAF8] text-xs font-medium cursor-pointer"
+          >
+            <MessageSquareText className="w-3.5 h-3.5 text-[#1E3A5F]" />
+            <span>素材教練</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewModal()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>新增個人素材</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs: Vault vs Pending AI Extraction Inbox */}
+      <div className="flex items-center gap-2 border-b border-[#E5E4DF]">
+        <button
+          type="button"
+          onClick={() => setActiveTab('vault')}
+          className={`px-4 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
+            activeTab === 'vault'
+              ? 'border-[#1E3A5F] text-[#1E3A5F]'
+              : 'border-transparent text-[#71717A] hover:text-[#18181B]'
+          }`}
+        >
+          四大素材與知識庫 ({knowledgeItems.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('inbox')}
+          className={`px-4 py-2.5 text-sm font-medium border-b-2 transition flex items-center gap-2 cursor-pointer ${
+            activeTab === 'inbox'
+              ? 'border-[#1E3A5F] text-[#1E3A5F]'
+              : 'border-transparent text-[#71717A] hover:text-[#18181B]'
+          }`}
+        >
+          <Inbox className="w-4 h-4" />
+          <span>批改萃取待審核</span>
+          {pendingProposals.length > 0 && (
+            <span className="px-2 py-0.5 text-[11px] rounded-full bg-[#9A3412] text-white font-semibold">
+              {pendingProposals.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'inbox' ? (
+        <section className="space-y-3">
+          {pendingProposals.length === 0 ? (
+            <div className="editorial-card p-8 text-center text-sm text-[#71717A]">
+              目前沒有待審核的 AI 萃取項目。每次完成作文深度批改後，精選去重的新知識與錯題提案會出現在這裡。
+            </div>
+          ) : (
+            pendingProposals.map((prop) => (
+              <div key={prop.id} className="editorial-card p-5 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#F4F3EF] border border-[#E5E4DF]">
+                    {prop.operation === 'merge_existing'
+                      ? '合併至既有知識（不重複建卡）'
+                      : '新知識項目'}
+                  </span>
+                  <span className="text-xs text-[#71717A]">
+                    {prop.language === 'zh' ? '國文' : '英文'} ·{' '}
+                    {prop.proposedItem.reviewCategory}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-[#18181B]">
+                  {prop.proposedItem.title}
+                </h3>
+                <p className="text-xs sm:text-sm text-[#3F3F46] whitespace-pre-line">
+                  {prop.proposedItem.content}
+                </p>
+                <p className="text-xs text-[#71717A]">萃取理由：{prop.reason}</p>
+                <div className="flex items-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={busyProposalId === prop.id}
+                    onClick={() => handleAcceptProposal(prop)}
+                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>
+                      {prop.operation === 'merge_existing' ? '確認合併更新' : '確認入庫並排入複習'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyProposalId === prop.id}
+                    onClick={() => dismissProposal(prop.id)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E5E4DF] text-xs text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>略過</span>
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+      ) : (
+        <>
+          {/* 4 Category Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {VAULT_CATEGORIES.map((cat) => {
+              const count = knowledgeItems.filter(
+                (i) => i.vaultCategory === cat.id
+              ).length;
+              const active = categoryFilter === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() =>
+                    setCategoryFilter(active ? 'all' : cat.id)
+                  }
+                  className={`editorial-card p-4 text-left transition cursor-pointer ${
+                    active ? 'border-[#1E3A5F] ring-1 ring-[#1E3A5F]' : 'hover:border-[#A1A1AA]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-sm font-bold text-[#18181B]">
+                      {cat.label}
+                    </span>
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#F4F3EF]">
+                      {count}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#71717A] leading-relaxed">
+                    {cat.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search bar */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜尋素材名稱、內容、標籤或適用題目主題..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F]"
+            />
+          </div>
+
+          {/* Items List */}
+          {filteredItems.length === 0 ? (
+            <div className="editorial-card p-10 text-center space-y-3">
+              <BookMarked className="w-8 h-8 text-[#A1A1AA] mx-auto" />
+              <p className="text-sm font-medium text-[#3F3F46]">
+                尚未有符合條件的個人素材或知識項目
+              </p>
+              <p className="text-xs text-[#71717A] max-w-md mx-auto">
+                你可以記錄一段真實生活經驗，並使用「AI 素材轉化助手」將它延伸成適用於多個國文與英文題目的論點與示範。
+              </p>
+              <button
+                type="button"
+                onClick={() => openNewModal('personal_experience')}
+                className="px-4 py-2 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium cursor-pointer"
+              >
+                新增第一筆個人經驗素材
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredItems.map((item) => {
+                const sched = reviewSchedules.find(
+                  (s) => s.knowledgeItemId === item.id
+                );
+                const catMeta = VAULT_CATEGORIES.find(
+                  (c) => c.id === item.vaultCategory
+                );
+                return (
+                  <article
+                    key={item.id}
+                    className="editorial-card p-5 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#F4F3EF] border border-[#E5E4DF]">
+                            {catMeta?.label}
+                          </span>
+                          <span className="text-[11px] text-[#71717A]">
+                            {item.language === 'both'
+                              ? '國英通用'
+                              : item.language === 'zh'
+                              ? '國文'
+                              : '英文'}
+                          </span>
+                          {sched && (
+                            <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              掌握度 {sched.masteryScore}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            className="p-1 text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                            title="編輯"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(item)}
+                            className="p-1 text-[#A1A1AA] hover:text-red-700 cursor-pointer"
+                            title="刪除"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <h3 className="font-serif-zh text-base font-bold text-[#18181B]">
+                        {item.title}
+                      </h3>
+
+                      <p className="text-xs text-[#3F3F46] leading-relaxed whitespace-pre-line">
+                        {item.content}
+                      </p>
+
+                      {item.applicableTopics.length > 0 && (
+                        <div className="text-[11px] text-[#52525B]">
+                          <span className="font-semibold text-[#18181B]">適用主題：</span>
+                          {item.applicableTopics.join('、')}
+                        </div>
+                      )}
+
+                      {item.extensibleArguments.length > 0 && (
+                        <div className="text-[11px] text-[#52525B]">
+                          <span className="font-semibold text-[#18181B]">可延伸觀點：</span>
+                          {item.extensibleArguments.join('；')}
+                        </div>
+                      )}
+
+                      {(item.zhApplication || item.enApplication) && (
+                        <div className="p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] space-y-1.5 text-xs">
+                          {item.zhApplication && (
+                            <p className="text-[#27272A]">
+                              <span className="font-semibold text-[#9A3412]">國文應用：</span>
+                              {item.zhApplication}
+                            </p>
+                          )}
+                          {item.enApplication && (
+                            <p className="text-[#27272A]">
+                              <span className="font-semibold text-[#0F5156]">英文應用：</span>
+                              {item.enApplication}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {item.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-2 border-t border-[#E5E4DF]">
+                        {item.tags.map((t) => (
+                          <span
+                            key={t}
+                            className="text-[10px] px-2 py-0.5 rounded-full bg-[#F4F3EF] text-[#52525B]"
+                          >
+                            #{t}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Material Editor & AI Experience Transformer Modal */}
+      {showEditor && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveMaterial}
+            className="bg-white rounded-xl border border-[#E5E4DF] max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif-zh text-lg font-bold">
+                {editingId ? '編輯個人素材' : '新增個人素材與知識'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEditor(false)}
+                className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1">
+                  素材四大分類
+                </label>
+                <select
+                  value={fVaultCat}
+                  onChange={(e) => setFVaultCat(e.target.value as VaultCategory)}
+                  className="w-full px-2.5 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                >
+                  {VAULT_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1">
+                  複習六大分類
+                </label>
+                <select
+                  value={fReviewCat}
+                  onChange={(e) => setFReviewCat(e.target.value as ReviewCategory)}
+                  className="w-full px-2.5 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                >
+                  {REVIEW_CATEGORY_OPTIONS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1">
+                  適用語科
+                </label>
+                <select
+                  value={fLang}
+                  onChange={(e) => setFLang(e.target.value as Language | 'both')}
+                  className="w-full px-2.5 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                >
+                  <option value="both">國文與英文雙用</option>
+                  <option value="zh">國文專用</option>
+                  <option value="en">英文專用</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#52525B] mb-1">
+                素材名稱 *
+              </label>
+              <input
+                required
+                type="text"
+                value={fTitle}
+                onChange={(e) => setFTitle(e.target.value)}
+                placeholder="例如：高二社團成發前一天音響故障的危機處理"
+                className="w-full px-3 py-2 text-sm border border-[#E5E4DF] rounded-lg"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[#52525B]">
+                  素材內容（請填寫你的真實經驗、閱讀內容或句子）*
+                </label>
+                <button
+                  type="button"
+                  disabled={transforming}
+                  onClick={handleAiTransformExperience}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#1E3A5F] text-white text-[11px] font-medium cursor-pointer disabled:opacity-60"
+                >
+                  {transforming ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  <span>AI 協助轉化為多題可用素材（不捏造經歷）</span>
+                </button>
+              </div>
+              <textarea
+                required
+                rows={4}
+                value={fContent}
+                onChange={(e) => setFContent(e.target.value)}
+                placeholder="寫下真實發生的經過、細節感受、或書籍觀點..."
+                className="w-full px-3 py-2 text-sm border border-[#E5E4DF] rounded-lg"
+              />
+            </div>
+
+            {transformError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{transformError}</span>
+              </div>
+            )}
+
+            {followUpQs.length > 0 && (
+              <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200 text-xs text-amber-900 space-y-1">
+                <p className="font-semibold">
+                  為了不捏造你的經歷，AI 建議你可自行補充以下真實細節：
+                </p>
+                <ul className="list-disc list-inside space-y-0.5">
+                  {followUpQs.map((q, i) => (
+                    <li key={i}>{q}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1">
+                  標籤（逗號分隔）
+                </label>
+                <input
+                  type="text"
+                  value={fTags}
+                  onChange={(e) => setFTags(e.target.value)}
+                  placeholder="成長, 團隊合作, 挫折反思"
+                  className="w-full px-3 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1">
+                  適用作文主題（逗號分隔）
+                </label>
+                <input
+                  type="text"
+                  value={fTopics}
+                  onChange={(e) => setFTopics(e.target.value)}
+                  placeholder="面對失敗, 壓力調適, 溝通與信任"
+                  className="w-full px-3 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#52525B] mb-1">
+                可延伸觀點（每行一條）
+              </label>
+              <textarea
+                rows={2}
+                value={fArguments}
+                onChange={(e) => setFArguments(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#9A3412] mb-1">
+                  國文應用方式
+                </label>
+                <textarea
+                  rows={3}
+                  value={fZhApp}
+                  onChange={(e) => setFZhApp(e.target.value)}
+                  placeholder="如何切入學測國寫情意或知性題..."
+                  className="w-full px-3 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F5156] mb-1">
+                  英文應用方式
+                </label>
+                <textarea
+                  rows={3}
+                  value={fEnApp}
+                  onChange={(e) => setFEnApp(e.target.value)}
+                  placeholder="Key English phrasing & paragraph angle..."
+                  className="w-full px-3 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E4DF]">
+              <button
+                type="button"
+                onClick={() => setShowEditor(false)}
+                className="px-4 py-2 text-xs font-medium border border-[#E5E4DF] rounded-lg cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                {saving ? '儲存中...' : editingId ? '儲存更新' : '存入素材庫並加入複習'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

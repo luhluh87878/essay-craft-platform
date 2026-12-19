@@ -1,0 +1,319 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account settings, exam goals, and diagnostic onboarding status",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "targetExam": { "type": "string", "maxLength": 40 },
+        "preferredRubricMode": { "type": "string", "maxLength": 30 },
+        "onboardingStatus": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "displayName", "targetExam", "preferredRubricMode", "onboardingStatus", "createdAt", "updatedAt"]
+    },
+    "EssayPrompt": {
+      "title": "EssayPrompt",
+      "description": "User-owned custom or AI-generated essay prompt",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "source": { "type": "string", "maxLength": 30 },
+        "essayType": { "type": "string", "maxLength": 40 },
+        "examYear": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "promptText": { "type": "string", "maxLength": 8000 },
+        "readingMaterial": { "type": "string", "maxLength": 12000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "imageDescription": { "type": "string", "maxLength": 4000 },
+        "wordCountTarget": { "type": "string", "maxLength": 80 },
+        "rubricType": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "language", "source", "essayType", "title", "promptText", "rubricType", "createdAt"]
+    },
+    "Essay": {
+      "title": "Essay",
+      "description": "User essay draft, outline, paragraphs, timing, and linked materials",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "promptId": { "type": "string", "maxLength": 128 },
+        "promptTitle": { "type": "string", "maxLength": 200 },
+        "promptText": { "type": "string", "maxLength": 8000 },
+        "readingMaterial": { "type": "string", "maxLength": 12000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "imageDescription": { "type": "string", "maxLength": 4000 },
+        "essayType": { "type": "string", "maxLength": 40 },
+        "rubricMode": { "type": "string", "maxLength": 30 },
+        "isDiagnostic": { "type": "boolean" },
+        "status": { "type": "string", "maxLength": 30 },
+        "currentStep": { "type": "number" },
+        "title": { "type": "string", "maxLength": 200 },
+        "understandingNotes": { "type": "string", "maxLength": 4000 },
+        "brainstormAngles": { "type": "array" },
+        "outlineParagraphs": { "type": "array" },
+        "paragraphs": { "type": "array" },
+        "fullText": { "type": "string", "maxLength": 30000 },
+        "wordCount": { "type": "number" },
+        "sentenceCount": { "type": "number" },
+        "writingDurationSeconds": { "type": "number" },
+        "currentVersionNumber": { "type": "number" },
+        "latestReviewId": { "type": "string", "maxLength": 128 },
+        "latestOverallScore": { "type": "number" },
+        "linkedMaterialIds": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "language", "promptId", "promptTitle", "essayType", "rubricMode", "isDiagnostic", "status", "currentStep", "title", "paragraphs", "fullText", "wordCount", "writingDurationSeconds", "currentVersionNumber", "createdAt", "updatedAt"]
+    },
+    "EssayVersion": {
+      "title": "EssayVersion",
+      "description": "Immutable snapshot of an essay revision for version history and diff comparison",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "essayId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "versionNumber": { "type": "number" },
+        "label": { "type": "string", "maxLength": 80 },
+        "paragraphs": { "type": "array" },
+        "fullText": { "type": "string", "maxLength": 30000 },
+        "wordCount": { "type": "number" },
+        "reviewId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "essayId", "language", "versionNumber", "label", "paragraphs", "fullText", "wordCount", "createdAt"]
+    },
+    "EssayReview": {
+      "title": "EssayReview",
+      "description": "Structured AI deep evaluation (A-G) generated by backend server",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "essayId": { "type": "string", "maxLength": 128 },
+        "versionId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "essayType": { "type": "string", "maxLength": 40 },
+        "rubricMode": { "type": "string", "maxLength": 30 },
+        "rubricName": { "type": "string", "maxLength": 200 },
+        "rubricBasis": { "type": "string", "maxLength": 1000 },
+        "rubricDisclaimer": { "type": "string", "maxLength": 500 },
+        "overallScore": { "type": "number" },
+        "examEquivalentScore": { "type": "object" },
+        "dimensionScores": { "type": "array" },
+        "overallDiagnosis": { "type": "string", "maxLength": 4000 },
+        "paragraphAnalyses": { "type": "array" },
+        "sentenceRevisions": { "type": "array" },
+        "highlights": { "type": "array" },
+        "actionableSuggestions": { "type": "array" },
+        "stylePreservingRevision": { "type": "string", "maxLength": 30000 },
+        "stylePreservationNotes": { "type": "string", "maxLength": 2000 },
+        "errorCategoriesDetected": { "type": "array" },
+        "extractionStatus": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "essayId", "versionId", "language", "rubricName", "rubricDisclaimer", "overallScore", "dimensionScores", "overallDiagnosis", "paragraphAnalyses", "sentenceRevisions", "highlights", "actionableSuggestions", "stylePreservingRevision", "createdAt"]
+    },
+    "WritingProfile": {
+      "title": "WritingProfile",
+      "description": "Long-term personal writing style analysis separated by language (zh or en)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "confidenceStage": { "type": "string", "maxLength": 30 },
+        "analyzedEssayCount": { "type": "number" },
+        "dimensions": { "type": "object" },
+        "innateTraits": { "type": "array" },
+        "cultivatedStrengths": { "type": "array" },
+        "recurringIssues": { "type": "array" },
+        "strongEssayTypes": { "type": "array" },
+        "evolutionHistory": { "type": "array" },
+        "recommendedDirections": { "type": "array" },
+        "styleSummary": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "language", "confidenceStage", "analyzedEssayCount", "dimensions", "innateTraits", "cultivatedStrengths", "recurringIssues", "evolutionHistory", "recommendedDirections", "updatedAt"]
+    },
+    "KnowledgeItem": {
+      "title": "KnowledgeItem",
+      "description": "Personal essay material or extracted reviewable writing knowledge item",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "vaultCategory": { "type": "string", "maxLength": 40 },
+        "reviewCategory": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 10000 },
+        "tags": { "type": "array" },
+        "applicableTopics": { "type": "array" },
+        "extensibleArguments": { "type": "array" },
+        "zhApplication": { "type": "string", "maxLength": 4000 },
+        "enApplication": { "type": "string", "maxLength": 4000 },
+        "exampleError": { "type": "string", "maxLength": 2000 },
+        "exampleCorrection": { "type": "string", "maxLength": 2000 },
+        "source": { "type": "string", "maxLength": 30 },
+        "sourceEssayIds": { "type": "array" },
+        "dedupKey": { "type": "string", "maxLength": 200 },
+        "occurrenceCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "language", "vaultCategory", "reviewCategory", "title", "content", "tags", "applicableTopics", "extensibleArguments", "source", "dedupKey", "occurrenceCount", "createdAt", "updatedAt"]
+    },
+    "ExtractionProposal": {
+      "title": "ExtractionProposal",
+      "description": "AI-extracted candidate learning item pending user review, edit, merge, or dismissal",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "essayId": { "type": "string", "maxLength": 128 },
+        "reviewId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "proposalType": { "type": "string", "maxLength": 40 },
+        "operation": { "type": "string", "maxLength": 30 },
+        "existingItemId": { "type": "string", "maxLength": 128 },
+        "proposedItem": { "type": "object" },
+        "reason": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "essayId", "reviewId", "language", "proposalType", "operation", "proposedItem", "reason", "status", "createdAt"]
+    },
+    "ReviewSchedule": {
+      "title": "ReviewSchedule",
+      "description": "Spaced repetition schedule and mastery tracking per knowledge item",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "knowledgeItemId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "reviewCategory": { "type": "string", "maxLength": 40 },
+        "masteryScore": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 },
+        "repetitionCount": { "type": "number" },
+        "intervalDays": { "type": "number" },
+        "easeFactor": { "type": "number" },
+        "lapseCount": { "type": "number" },
+        "recommendedMode": { "type": "string", "maxLength": 40 },
+        "lastReviewedAt": { "type": "string", "maxLength": 64 },
+        "nextReviewAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "knowledgeItemId", "language", "reviewCategory", "masteryScore", "status", "repetitionCount", "intervalDays", "easeFactor", "lapseCount", "recommendedMode", "nextReviewAt", "updatedAt"]
+    },
+    "ReviewRecord": {
+      "title": "ReviewRecord",
+      "description": "Immutable log of an individual spaced repetition review attempt",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "knowledgeItemId": { "type": "string", "maxLength": 128 },
+        "scheduleId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "reviewCategory": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "maxLength": 40 },
+        "promptShown": { "type": "string", "maxLength": 4000 },
+        "userResponse": { "type": "string", "maxLength": 6000 },
+        "aiFeedback": { "type": "string", "maxLength": 4000 },
+        "rating": { "type": "string", "maxLength": 20 },
+        "isCorrect": { "type": "boolean" },
+        "previousIntervalDays": { "type": "number" },
+        "newIntervalDays": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "reviewedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "knowledgeItemId", "scheduleId", "language", "reviewCategory", "mode", "rating", "isCorrect", "previousIntervalDays", "newIntervalDays", "reviewedAt"]
+    },
+    "LearningProgress": {
+      "title": "LearningProgress",
+      "description": "Real aggregated growth metrics per user and language (zh or en)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "maxLength": 10 },
+        "totalEssays": { "type": "number" },
+        "totalWordsWritten": { "type": "number" },
+        "scoreHistory": { "type": "array" },
+        "errorTrendByTag": { "type": "object" },
+        "reviewStats": { "type": "object" },
+        "weeklyActivity": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "language", "totalEssays", "totalWordsWritten", "scoreHistory", "errorTrendByTag", "reviewStats", "weeklyActivity", "updatedAt"]
+    },
+    "CoachConversation": {
+      "title": "CoachConversation",
+      "description": "Cross-module AI writing coach conversation history",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "coachRole": { "type": "string", "maxLength": 40 },
+        "language": { "type": "string", "maxLength": 10 },
+        "contextType": { "type": "string", "maxLength": 40 },
+        "contextId": { "type": "string", "maxLength": 128 },
+        "messages": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "coachRole", "language", "contextType", "messages", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Per-user profile and diagnostic status"
+    },
+    "/essay_prompts/{promptId}": {
+      "schema": "EssayPrompt",
+      "description": "User custom and AI-generated essay prompts"
+    },
+    "/essays/{essayId}": {
+      "schema": "Essay",
+      "description": "User essays with planning notes, paragraphs, and drafts"
+    },
+    "/essay_versions/{versionId}": {
+      "schema": "EssayVersion",
+      "description": "Immutable essay snapshots for version history and diff comparison"
+    },
+    "/essay_reviews/{reviewId}": {
+      "schema": "EssayReview",
+      "description": "Server-generated structured AI deep essay evaluations"
+    },
+    "/writing_profiles/{profileId}": {
+      "schema": "WritingProfile",
+      "description": "Long-term personal writing style profiles separated by zh and en"
+    },
+    "/knowledge_items/{itemId}": {
+      "schema": "KnowledgeItem",
+      "description": "Personal writing materials and extracted knowledge cards"
+    },
+    "/extraction_proposals/{proposalId}": {
+      "schema": "ExtractionProposal",
+      "description": "AI-extracted candidate knowledge proposals awaiting user approval"
+    },
+    "/review_schedules/{scheduleId}": {
+      "schema": "ReviewSchedule",
+      "description": "Per-item spaced repetition schedules and mastery scores"
+    },
+    "/review_records/{recordId}": {
+      "schema": "ReviewRecord",
+      "description": "Immutable review attempt records"
+    },
+    "/learning_progress/{progressId}": {
+      "schema": "LearningProgress",
+      "description": "Real aggregated growth analytics per user and language"
+    },
+    "/coach_conversations/{conversationId}": {
+      "schema": "CoachConversation",
+      "description": "Cross-module AI writing coach conversation threads"
+    }
+  }
+}
