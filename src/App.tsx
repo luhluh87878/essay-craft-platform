@@ -372,6 +372,17 @@ export function App() {
           selectedEssayId={selectedEssayId}
           onSelectEssayId={setSelectedEssayId}
           onRequireAuth={handleSignIn}
+          onReviewImported={(review, updatedProfile) => {
+            setReviews((prev) =>
+              prev.some((r) => r.id === review.id) ? prev : [review, ...prev]
+            );
+            setWritingProfiles((prev) => {
+              const filtered = prev.filter(
+                (p) => p.language !== updatedProfile.language
+              );
+              return [...filtered, updatedProfile];
+            });
+          }}
           onOpenCoach={(role, snap, eid) => handleOpenCoach(role, snap, eid)}
         />
       )}

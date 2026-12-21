@@ -86,6 +86,7 @@ interface PracticeCenterViewProps {
   selectedEssayId: string | null;
   onSelectEssayId: (id: string | null) => void;
   onRequireAuth: () => Promise<string | null>;
+  onReviewImported?: (review: EssayReview, updatedProfile: WritingProfile) => void;
   onOpenCoach: (role: CoachRole, contextSnapshot?: string, essayId?: string) => void;
 }
 
@@ -115,6 +116,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   selectedEssayId,
   onSelectEssayId,
   onRequireAuth,
+  onReviewImported,
   onOpenCoach,
 }) => {
   // Browser state
@@ -538,11 +540,12 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           ? '初稿（送審）'
           : `修訂版 v${activeEssay.currentVersionNumber + 1}`
       );
-      await importPastedEssayReview({
+      const res = await importPastedEssayReview({
         essayId: activeEssay.id,
         versionId: version.id,
         rawReview: parsed,
       });
+      onReviewImported?.(res.review, res.updatedProfile);
       setStep(7);
     } catch (err) {
       const msg =
