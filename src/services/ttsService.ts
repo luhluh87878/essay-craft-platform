@@ -87,16 +87,24 @@ export function splitTextForSpeech(text: string, language: Language): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  // Merge overly short segments (< 8 chars) with the next one so rhythm sounds fluent
+  // Merge overly short segments (< 8 chars) and split overly long ones (> 160 chars)
   const merged: string[] = [];
   for (const seg of rawSegments) {
-    if (merged.length > 0 && merged[merged.length - 1].length < 10) {
+    if (
+      merged.length > 0 &&
+      merged[merged.length - 1].length < 10 &&
+      merged[merged.length - 1].length + seg.length < 150
+    ) {
       merged[merged.length - 1] = `${merged[merged.length - 1]} ${seg}`.trim();
+    } else if (seg.length > 160) {
+      for (let i = 0; i < seg.length; i += 150) {
+        merged.push(seg.slice(i, i + 150).trim());
+      }
     } else {
       merged.push(seg);
     }
   }
-  return merged;
+  return merged.filter(Boolean);
 }
 
 export function useSpeechReader(language: Language) {
@@ -332,6 +340,8 @@ export function usePlaylistSpeechReader() {
   const chunkIdxRef = useRef<number>(0);
   const chunksRef = useRef<string[]>([]);
   const cancelledRef = useRef<boolean>(false);
+  const useCloudAudioRef = useRef<boolean>(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const rateRef = useRef<number>(rate);
   const voiceURIRef = useRef<string>(selectedVoiceURI);
   const langRef = useRef<Language>(language);
@@ -339,6 +349,16 @@ export function usePlaylistSpeechReader() {
   rateRef.current = rate;
   voiceURIRef.current = selectedVoiceURI;
   langRef.current = language;
+
+  const stopCloudAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+  }, []);
 
   const refreshVoices = useCallback((targetLang: Language) => {
     const ranked = getRankedVoices(targetLang);
@@ -363,9 +383,12 @@ export function usePlaylistSpeechReader() {
   }, [supported, language, refreshVoices]);
 
   const stop = useCallback(() => {
-    if (!supported) return;
     cancelledRef.current = true;
-    window.speechSynthesis.cancel();
+    useCloudAudioRef.current = false;
+    stopCloudAudio();
+    if (supported) {
+      window.speechSynthesis.cancel();
+    }
     tracksRef.current = [];
     chunksRef.current = [];
     setTracks([]);
@@ -375,20 +398,21 @@ export function usePlaylistSpeechReader() {
     setTotalChunks(0);
     setCurrentChunkText('');
     setErrorMessage(null);
-  }, [supported]);
+  }, [supported, stopCloudAudio]);
 
   useEffect(() => {
     return () => {
+      cancelledRef.current = true;
+      stopCloudAudio();
       if (supported) {
-        cancelledRef.current = true;
         window.speechSynthesis.cancel();
       }
     };
-  }, [supported]);
+  }, [supported, stopCloudAudio]);
 
   const playTrackAt = useCallback(
     (tIdx: number, startChunkIdx = 0) => {
-      if (!supported || cancelledRef.current) return;
+      if (cancelledRef.current) return;
       const list = tracksRef.current;
       if (list.length === 0) return;
 
@@ -407,10 +431,53 @@ export function usePlaylistSpeechReader() {
       chunksRef.current = allChunks;
       setTotalChunks(allChunks.length);
 
-      const speakChunk = (cIdx: number, fallbackStep = 0) => {
+      const playCloudChunk = (cIdx: number) => {
         if (cancelledRef.current) return;
         if (cIdx >= allChunks.length) {
-          // Infinite loop: advance to next track modulo length
+          window.setTimeout(() => {
+            if (!cancelledRef.current) {
+              playTrackAt(safeTrackIdx + 1, 0);
+            }
+          }, 300);
+          return;
+        }
+        chunkIdxRef.current = cIdx;
+        setChunkIndex(cIdx + 1);
+        setCurrentChunkText(allChunks[cIdx]);
+
+        stopCloudAudio();
+        const ttsLang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
+        const url = `/api/tts?lang=${encodeURIComponent(ttsLang)}&q=${encodeURIComponent(
+          allChunks[cIdx].slice(0, 195)
+        )}`;
+        const audio = new Audio(url);
+        audio.playbackRate = rateRef.current;
+        audioRef.current = audio;
+
+        audio.onended = () => {
+          if (!cancelledRef.current) {
+            playCloudChunk(cIdx + 1);
+          }
+        };
+        audio.onerror = () => {
+          if (cancelledRef.current) return;
+          setStatus('paused');
+          setErrorMessage('雲端語音暫時無法連線，請點擊「繼續」重試。');
+        };
+        audio.play().catch(() => {
+          if (cancelledRef.current) return;
+          setStatus('paused');
+          setErrorMessage('請點擊「繼續」以啟動雲端語音播放。');
+        });
+      };
+
+      const speakChunk = (cIdx: number, fallbackStep = 0) => {
+        if (cancelledRef.current) return;
+        if (useCloudAudioRef.current || !supported) {
+          playCloudChunk(cIdx);
+          return;
+        }
+        if (cIdx >= allChunks.length) {
           window.setTimeout(() => {
             if (!cancelledRef.current) {
               playTrackAt(safeTrackIdx + 1, 0);
@@ -426,10 +493,6 @@ export function usePlaylistSpeechReader() {
         const utterance = new SpeechSynthesisUtterance(allChunks[cIdx]);
         const { rawVoices } = getRankedVoices(langRef.current);
 
-        // Build ordered voice/lang candidates:
-        // 0: user-selected voice (or top ranked)
-        // 1..N: other ranked voices for this language
-        // N+1..: bare lang fallbacks without explicit voice
         const orderedVoices: SpeechSynthesisVoice[] = [];
         const selected = rawVoices.find((v) => v.voiceURI === voiceURIRef.current);
         if (selected) orderedVoices.push(selected);
@@ -472,10 +535,9 @@ export function usePlaylistSpeechReader() {
             speakChunk(cIdx, fallbackStep + 1);
             return;
           }
-          setStatus('paused');
-          setErrorMessage(
-            `此裝置無法播放${langRef.current === 'zh' ? '中文' : '英文'}語音（${ev.error || 'unknown'}）。請確認手機系統已下載「中文語音資料」或嘗試點擊「繼續」。`
-          );
+          // All local Web Speech voices failed (e.g. Android missing Chinese TTS pack) -> switch seamlessly to Cloud Audio!
+          useCloudAudioRef.current = true;
+          playCloudChunk(cIdx);
         };
 
         window.speechSynthesis.speak(utterance);
@@ -483,13 +545,15 @@ export function usePlaylistSpeechReader() {
 
       speakChunk(startChunkIdx, 0);
     },
-    [supported]
+    [supported, stopCloudAudio]
   );
 
   const startPlaylist = useCallback(
     (targetLang: Language, newTracks: PlaylistTrack[], startIdx = 0) => {
-      if (!supported || newTracks.length === 0) return;
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      if (newTracks.length === 0) return;
+      stopCloudAudio();
+      useCloudAudioRef.current = false;
+      if (supported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
       }
 
@@ -504,13 +568,14 @@ export function usePlaylistSpeechReader() {
       setErrorMessage(null);
       playTrackAt(startIdx, 0);
     },
-    [supported, playTrackAt, refreshVoices]
+    [supported, playTrackAt, refreshVoices, stopCloudAudio]
   );
 
   const jumpToTrack = useCallback(
     (idx: number) => {
-      if (!supported || tracksRef.current.length === 0) return;
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      if (tracksRef.current.length === 0) return;
+      stopCloudAudio();
+      if (supported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
       }
       cancelledRef.current = false;
@@ -518,7 +583,7 @@ export function usePlaylistSpeechReader() {
       setErrorMessage(null);
       playTrackAt(idx, 0);
     },
-    [supported, playTrackAt]
+    [supported, playTrackAt, stopCloudAudio]
   );
 
   const nextTrack = useCallback(() => {
@@ -530,15 +595,31 @@ export function usePlaylistSpeechReader() {
   }, [jumpToTrack]);
 
   const pause = useCallback(() => {
-    if (!supported || status !== 'playing') return;
-    window.speechSynthesis.pause();
+    if (status !== 'playing') return;
+    if (useCloudAudioRef.current && audioRef.current) {
+      audioRef.current.pause();
+    } else if (supported) {
+      window.speechSynthesis.pause();
+    }
     setStatus('paused');
   }, [supported, status]);
 
   const resume = useCallback(() => {
-    if (!supported || status !== 'paused') return;
+    if (status !== 'paused') return;
     setErrorMessage(null);
-    if (window.speechSynthesis.paused) {
+    if (useCloudAudioRef.current) {
+      if (audioRef.current && audioRef.current.src) {
+        audioRef.current.playbackRate = rateRef.current;
+        audioRef.current.play().catch(() => {});
+        setStatus('playing');
+      } else {
+        cancelledRef.current = false;
+        setStatus('playing');
+        playTrackAt(trackIdxRef.current, chunkIdxRef.current);
+      }
+      return;
+    }
+    if (supported && window.speechSynthesis.paused) {
       window.speechSynthesis.resume();
       setStatus('playing');
     } else {
@@ -549,7 +630,7 @@ export function usePlaylistSpeechReader() {
   }, [supported, status, playTrackAt]);
 
   return {
-    supported,
+    supported: true,
     language,
     tracks,
     voices,

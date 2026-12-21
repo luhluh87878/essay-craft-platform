@@ -93,6 +93,43 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// Cloud TTS audio fallback (supports zh-TW, en-US, en-GB MP3 up to 200 chars per chunk)
+app.get('/api/tts', async (req, res) => {
+  try {
+    const rawQ = String(req.query.q || '').trim();
+    const rawLang = String(req.query.lang || 'zh-TW');
+    const lang = ['zh-TW', 'en-US', 'en-GB'].includes(rawLang)
+      ? rawLang
+      : 'zh-TW';
+    if (!rawQ || rawQ.length > 200) {
+      return res.status(400).json({ message: '朗讀片段長度無效（需 1–200 字元）' });
+    }
+
+    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(
+      lang
+    )}&client=tw-ob&q=${encodeURIComponent(rawQ)}`;
+
+    const upstream = await fetch(ttsUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+        Referer: 'https://translate.google.com/',
+      },
+    });
+
+    if (!upstream.ok) {
+      return res.status(502).json({ message: '雲端語音暫時無法回應' });
+    }
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buf);
+  } catch (err) {
+    return handleApiError(res, err, '雲端語音服務錯誤');
+  }
+});
+
 // 0. Extract text from uploaded .txt / .docx / .pdf essay files
 app.post('/api/extract-text', requireAuth, upload.single('file'), async (req, res) => {
   try {
