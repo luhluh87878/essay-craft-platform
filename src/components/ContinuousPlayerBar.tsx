@@ -22,6 +22,7 @@ interface ContinuousPlayerBarProps {
   chunkIndex: number;
   totalChunks: number;
   currentChunkText: string;
+  errorMessage?: string | null;
   rate: number;
   onChangeRate: (r: number) => void;
   voices: VoiceOption[];
@@ -46,6 +47,7 @@ export const ContinuousPlayerBar: React.FC<ContinuousPlayerBarProps> = ({
   chunkIndex,
   totalChunks,
   currentChunkText,
+  errorMessage,
   rate,
   onChangeRate,
   voices,
@@ -60,7 +62,7 @@ export const ContinuousPlayerBar: React.FC<ContinuousPlayerBarProps> = ({
 }) => {
   const [showQueue, setShowQueue] = useState(false);
 
-  if (status === 'idle' || !currentTrack) return null;
+  if (tracks.length === 0 || !currentTrack) return null;
 
   const badgeClass =
     language === 'zh'
@@ -106,6 +108,12 @@ export const ContinuousPlayerBar: React.FC<ContinuousPlayerBarProps> = ({
           )}
         </button>
       </div>
+
+      {errorMessage && (
+        <div className="text-xs text-amber-900 bg-amber-50 px-3 py-2 rounded-lg border border-amber-200">
+          {errorMessage}
+        </div>
+      )}
 
       {currentChunkText && (
         <div className="text-xs text-[#3F3F46] bg-[#FAFAF8] px-3 py-2 rounded-lg border border-[#E5E4DF] line-clamp-2">

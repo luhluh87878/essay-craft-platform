@@ -482,6 +482,7 @@ export function App() {
         chunkIndex={playlistReader.chunkIndex}
         totalChunks={playlistReader.totalChunks}
         currentChunkText={playlistReader.currentChunkText}
+        errorMessage={playlistReader.errorMessage}
         rate={playlistReader.rate}
         onChangeRate={playlistReader.setRate}
         voices={playlistReader.voices}

@@ -212,16 +212,14 @@ export function useSpeechReader(language: Language) {
       const chunks = splitTextForSpeech(text, langRef.current);
       if (chunks.length === 0) return;
 
-      cancelledRef.current = true;
-      window.speechSynthesis.cancel();
-
-      window.setTimeout(() => {
-        cancelledRef.current = false;
-        chunksRef.current = chunks;
-        setTotalChunks(chunks.length);
-        setStatus('playing');
-        speakChunkAt(0);
-      }, 40);
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+      cancelledRef.current = false;
+      chunksRef.current = chunks;
+      setTotalChunks(chunks.length);
+      setStatus('playing');
+      speakChunkAt(0);
     },
     [supported, speakChunkAt]
   );
@@ -323,9 +321,11 @@ export function usePlaylistSpeechReader() {
   const [chunkIndex, setChunkIndex] = useState<number>(0);
   const [totalChunks, setTotalChunks] = useState<number>(0);
   const [currentChunkText, setCurrentChunkText] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const tracksRef = useRef<PlaylistTrack[]>([]);
   const trackIdxRef = useRef<number>(0);
+  const chunkIdxRef = useRef<number>(0);
   const chunksRef = useRef<string[]>([]);
   const cancelledRef = useRef<boolean>(false);
   const rateRef = useRef<number>(rate);
@@ -370,6 +370,7 @@ export function usePlaylistSpeechReader() {
     setChunkIndex(0);
     setTotalChunks(0);
     setCurrentChunkText('');
+    setErrorMessage(null);
   }, [supported]);
 
   useEffect(() => {
@@ -391,6 +392,7 @@ export function usePlaylistSpeechReader() {
       const track = list[safeTrackIdx];
       trackIdxRef.current = safeTrackIdx;
       setTrackIndex(safeTrackIdx);
+      setErrorMessage(null);
 
       const header =
         langRef.current === 'zh'
@@ -401,7 +403,7 @@ export function usePlaylistSpeechReader() {
       chunksRef.current = allChunks;
       setTotalChunks(allChunks.length);
 
-      const speakChunk = (cIdx: number) => {
+      const speakChunk = (cIdx: number, useDefaultVoice = false) => {
         if (cancelledRef.current) return;
         if (cIdx >= allChunks.length) {
           // Infinite loop: advance to next track modulo length
@@ -409,43 +411,56 @@ export function usePlaylistSpeechReader() {
             if (!cancelledRef.current) {
               playTrackAt(safeTrackIdx + 1, 0);
             }
-          }, 350);
+          }, 300);
           return;
         }
 
+        chunkIdxRef.current = cIdx;
         setChunkIndex(cIdx + 1);
         setCurrentChunkText(allChunks[cIdx]);
 
         const utterance = new SpeechSynthesisUtterance(allChunks[cIdx]);
-        const { rawVoices } = getRankedVoices(langRef.current);
-        const chosen =
-          rawVoices.find((v) => v.voiceURI === voiceURIRef.current) ||
-          rawVoices[0];
-
-        if (chosen) {
-          utterance.voice = chosen;
-          utterance.lang = chosen.lang;
+        if (!useDefaultVoice) {
+          const { rawVoices } = getRankedVoices(langRef.current);
+          const chosen =
+            rawVoices.find((v) => v.voiceURI === voiceURIRef.current) ||
+            rawVoices[0];
+          if (chosen) {
+            utterance.voice = chosen;
+            utterance.lang = chosen.lang;
+          } else {
+            utterance.lang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
+          }
         } else {
           utterance.lang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
         }
+
         utterance.rate = rateRef.current;
         utterance.pitch = 1.0;
 
         utterance.onend = () => {
           if (!cancelledRef.current) {
-            speakChunk(cIdx + 1);
+            speakChunk(cIdx + 1, useDefaultVoice);
           }
         };
-        utterance.onerror = () => {
-          if (!cancelledRef.current) {
-            setStatus('idle');
+        utterance.onerror = (ev: SpeechSynthesisErrorEvent) => {
+          if (cancelledRef.current) return;
+          if (ev.error === 'interrupted' || ev.error === 'canceled') {
+            return;
           }
+          // Fallback once to default system voice if selected voice failed
+          if (!useDefaultVoice) {
+            speakChunk(cIdx, true);
+            return;
+          }
+          setStatus('paused');
+          setErrorMessage('語音播放受瀏覽器限制或暫時中斷，請點擊「繼續」或切換發音聲音。');
         };
 
         window.speechSynthesis.speak(utterance);
       };
 
-      speakChunk(startChunkIdx);
+      speakChunk(startChunkIdx, false);
     },
     [supported]
   );
@@ -453,8 +468,9 @@ export function usePlaylistSpeechReader() {
   const startPlaylist = useCallback(
     (targetLang: Language, newTracks: PlaylistTrack[], startIdx = 0) => {
       if (!supported || newTracks.length === 0) return;
-      cancelledRef.current = true;
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
 
       langRef.current = targetLang;
       setLanguage(targetLang);
@@ -462,12 +478,10 @@ export function usePlaylistSpeechReader() {
 
       tracksRef.current = newTracks;
       setTracks(newTracks);
-
-      window.setTimeout(() => {
-        cancelledRef.current = false;
-        setStatus('playing');
-        playTrackAt(startIdx, 0);
-      }, 60);
+      cancelledRef.current = false;
+      setStatus('playing');
+      setErrorMessage(null);
+      playTrackAt(startIdx, 0);
     },
     [supported, playTrackAt, refreshVoices]
   );
@@ -475,13 +489,13 @@ export function usePlaylistSpeechReader() {
   const jumpToTrack = useCallback(
     (idx: number) => {
       if (!supported || tracksRef.current.length === 0) return;
-      cancelledRef.current = true;
-      window.speechSynthesis.cancel();
-      window.setTimeout(() => {
-        cancelledRef.current = false;
-        setStatus('playing');
-        playTrackAt(idx, 0);
-      }, 50);
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+      cancelledRef.current = false;
+      setStatus('playing');
+      setErrorMessage(null);
+      playTrackAt(idx, 0);
     },
     [supported, playTrackAt]
   );
@@ -502,9 +516,16 @@ export function usePlaylistSpeechReader() {
 
   const resume = useCallback(() => {
     if (!supported || status !== 'paused') return;
-    window.speechSynthesis.resume();
-    setStatus('playing');
-  }, [supported, status]);
+    setErrorMessage(null);
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      setStatus('playing');
+    } else {
+      cancelledRef.current = false;
+      setStatus('playing');
+      playTrackAt(trackIdxRef.current, chunkIdxRef.current);
+    }
+  }, [supported, status, playTrackAt]);
 
   return {
     supported,
@@ -521,6 +542,7 @@ export function usePlaylistSpeechReader() {
     chunkIndex,
     totalChunks,
     currentChunkText,
+    errorMessage,
     startPlaylist,
     jumpToTrack,
     nextTrack,
