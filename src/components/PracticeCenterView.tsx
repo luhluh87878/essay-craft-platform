@@ -666,14 +666,14 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           </div>
         </div>
 
-        {/* Infinite Continuous Playback Panel (Chinese & English Separated, Includes All Revised Versions) */}
+        {/* Infinite Continuous Playback Panel (Chinese & English Separated, AI-Revised Only) */}
         <section className="editorial-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[#18181B]">
-              作文無限連續朗讀（中英分開・納入所有修改後版本）
+              作文無限連續朗讀（中英分開・僅播 AI 批改修改版）
             </h3>
             <p className="text-xs text-[#71717A] mt-0.5">
-              自動依序朗讀該語科所有作文與批改修改後版本並無限循環，切換分頁也不會中斷。
+              只朗讀該語科已完成 AI 批改的修改後文章並無限循環，切換分頁也不會中斷。
             </p>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">

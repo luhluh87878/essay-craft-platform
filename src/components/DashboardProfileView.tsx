@@ -194,10 +194,10 @@ export const DashboardProfileView: React.FC<DashboardProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Continuous Infinite Loop Playback Bar (Zh & En Separated) */}
+        {/* Continuous Infinite Loop Playback Bar (Zh & En Separated, AI-Revised Only) */}
         <div className="mt-5 pt-4 border-t border-[#E5E4DF] flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-semibold text-[#52525B] mr-1">
-            作文語音複習（含修改後版本）：
+            作文語音複習（僅 AI 批改修改版）：
           </span>
           <button
             type="button"

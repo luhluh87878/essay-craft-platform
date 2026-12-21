@@ -285,32 +285,17 @@ export function buildEssayPlaylist(
   const tracks: PlaylistTrack[] = [];
 
   for (const essay of langEssays) {
-    const mainText = (essay.fullText || '').trim();
-    if (mainText.length > 0) {
-      tracks.push({
-        id: `${essay.id}_main`,
-        title: essay.title,
-        subtitle:
-          essay.status === 'revised'
-            ? '個人修改版'
-            : essay.status === 'reviewed'
-            ? '已批改原稿'
-            : '最新草稿',
-        text: mainText,
-      });
-    }
-
     const essayRevs = reviews
       .filter((r) => r.essayId === essay.id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
     const latestRev = essayRevs[0];
     const revText = (latestRev?.stylePreservingRevision || '').trim();
-    if (revText.length > 0 && revText !== mainText) {
+    if (revText.length > 0) {
       tracks.push({
         id: `${essay.id}_ai_rev`,
         title: essay.title,
-        subtitle: 'AI 批改後修改版',
+        subtitle: 'AI 批改修改版',
         text: revText,
       });
     }
