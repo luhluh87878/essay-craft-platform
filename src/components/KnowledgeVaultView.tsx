@@ -30,6 +30,7 @@ import {
 import { buildTransformExperiencePrompt } from '../services/promptBuilders';
 import { extractJsonFromPaste } from '../services/promptPasteUtils';
 import { PromptCopyPasteBox } from './PromptCopyPasteBox';
+import { SpeakInlineButton } from './ReadAloudBar';
 
 interface KnowledgeVaultViewProps {
   language: Language;
@@ -566,13 +567,27 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
                           {item.zhApplication && (
                             <p className="text-[#27272A]">
                               <span className="font-semibold text-[#9A3412]">國文應用：</span>
-                              {item.zhApplication}
+                              {item.zhApplication}{' '}
+                              <span className="ml-1.5">
+                                <SpeakInlineButton
+                                  text={item.zhApplication}
+                                  language="zh"
+                                  label="朗讀"
+                                />
+                              </span>
                             </p>
                           )}
                           {item.enApplication && (
                             <p className="text-[#27272A]">
                               <span className="font-semibold text-[#0F5156]">英文應用：</span>
-                              {item.enApplication}
+                              {item.enApplication}{' '}
+                              <span className="ml-1.5">
+                                <SpeakInlineButton
+                                  text={item.enApplication}
+                                  language="en"
+                                  label="朗讀"
+                                />
+                              </span>
                             </p>
                           )}
                         </div>

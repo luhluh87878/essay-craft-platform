@@ -28,6 +28,7 @@ import {
   dismissProposal,
 } from '../services/firestoreService';
 import { PromptCopyPasteBox } from './PromptCopyPasteBox';
+import { ReadAloudBar, SpeakInlineButton } from './ReadAloudBar';
 
 interface ReviewReportViewProps {
   ownerId: string;
@@ -389,8 +390,15 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
                 <div className={`text-sm text-[#71717A] line-through decoration-red-400/70 ${proseClass}`}>
                   {rev.originalSentence}
                 </div>
-                <div className={`text-sm font-medium text-[#18181B] bg-[#FAFAF8] p-2.5 rounded border border-[#E5E4DF] ${proseClass}`}>
-                  {rev.suggestedSentence}
+                <div className={`text-sm font-medium text-[#18181B] bg-[#FAFAF8] p-2.5 rounded border border-[#E5E4DF] flex items-start justify-between gap-2 ${proseClass}`}>
+                  <span>{rev.suggestedSentence}</span>
+                  <span className="shrink-0 pt-0.5">
+                    <SpeakInlineButton
+                      text={rev.suggestedSentence}
+                      language={review.language}
+                      label="朗讀"
+                    />
+                  </span>
                 </div>
                 <div className="text-xs text-[#52525B] space-y-1">
                   <p>
@@ -426,22 +434,29 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
                     <span className="text-[11px] font-semibold text-emerald-800">
                       {h.type === 'sentence' ? '優秀表達' : '獨到觀點'}
                     </span>
-                    <button
-                      type="button"
-                      disabled={saved}
-                      onClick={() => handleSaveHighlight(idx, h.quote, h.reason)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 hover:underline disabled:opacity-60 cursor-pointer"
-                    >
-                      {saved ? (
-                        <>
-                          <Check className="w-3 h-3" /> 已收藏
-                        </>
-                      ) : (
-                        <>
-                          <BookmarkPlus className="w-3 h-3" /> 收入素材庫
-                        </>
-                      )}
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <SpeakInlineButton
+                        text={h.quote}
+                        language={review.language}
+                        label="朗讀"
+                      />
+                      <button
+                        type="button"
+                        disabled={saved}
+                        onClick={() => handleSaveHighlight(idx, h.quote, h.reason)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 hover:underline disabled:opacity-60 cursor-pointer"
+                      >
+                        {saved ? (
+                          <>
+                            <Check className="w-3 h-3" /> 已收藏
+                          </>
+                        ) : (
+                          <>
+                            <BookmarkPlus className="w-3 h-3" /> 收入素材庫
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                   <blockquote className={`text-sm text-[#18181B] font-medium ${proseClass}`}>
                     「{h.quote}」
@@ -502,6 +517,12 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
             </button>
           </div>
         </div>
+
+        <ReadAloudBar
+          text={review.stylePreservingRevision}
+          language={review.language}
+          label="朗讀修改後全文"
+        />
 
         {showDiff ? (
           <div

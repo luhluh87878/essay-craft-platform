@@ -70,6 +70,7 @@ import {
 } from '../services/promptBuilders';
 import { extractJsonFromPaste } from '../services/promptPasteUtils';
 import { PromptCopyPasteBox } from './PromptCopyPasteBox';
+import { ReadAloudBar, SpeakInlineButton } from './ReadAloudBar';
 import { ReviewReportView } from './ReviewReportView';
 
 interface PracticeCenterViewProps {
@@ -1733,6 +1734,11 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
       {(step === 5 || step === 6) && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-4">
+            <ReadAloudBar
+              text={currentFullText}
+              language={activeEssay.language}
+              label="朗讀全文（檢查語氣與流暢度）"
+            />
             {paragraphs.map((p, idx) => (
               <div key={p.id} className="editorial-card p-4 sm:p-5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1756,6 +1762,11 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
                         </option>
                       ))}
                     </select>
+                    <SpeakInlineButton
+                      text={p.content}
+                      language={activeEssay.language}
+                      label="朗讀本段"
+                    />
                   </div>
                   <div className="flex items-center gap-1">
                     <button

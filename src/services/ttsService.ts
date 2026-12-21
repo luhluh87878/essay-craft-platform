@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Language } from '../types';
+
+export interface VoiceOption {
+  voiceURI: string;
+  name: string;
+  lang: string;
+  isNatural: boolean;
+}
+
+function scoreVoice(v: SpeechSynthesisVoice, language: Language): number {
+  const lang = (v.lang || '').toLowerCase();
+  const name = (v.name || '').toLowerCase();
+
+  let score = 0;
+  if (language === 'zh') {
+    if (lang === 'zh-tw' || lang === 'zh_tw') score += 100;
+    else if (lang.startsWith('zh-hant')) score += 90;
+    else if (lang.startsWith('zh')) score += 40;
+    else return -1;
+  } else {
+    if (lang === 'en-us' || lang === 'en_us') score += 100;
+    else if (lang === 'en-gb' || lang === 'en_gb') score += 90;
+    else if (lang.startsWith('en')) score += 70;
+    else return -1;
+  }
+
+  // Prefer natural/neural/online/enhanced voices
+  if (name.includes('natural')) score += 60;
+  if (name.includes('online')) score += 50;
+  if (name.includes('neural')) score += 50;
+  if (name.includes('google')) score += 45;
+  if (name.includes('premium') || name.includes('enhanced')) score += 40;
+  if (
+    name.includes('hsiaochen') ||
+    name.includes('yunjhe') ||
+    name.includes('meijia') ||
+    name.includes('samantha') ||
+    name.includes('aria') ||
+    name.includes('jenny') ||
+    name.includes('daniel')
+  ) {
+    score += 35;
+  }
+  if (v.localService) score += 5;
+  return score;
+}
+
+export function getRankedVoices(language: Language): {
+  voices: VoiceOption[];
+  rawVoices: SpeechSynthesisVoice[];
+} {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return { voices: [], rawVoices: [] };
+  }
+  const all = window.speechSynthesis.getVoices();
+  const scored = all
+    .map((v) => ({ v, score: scoreVoice(v, language) }))
+    .filter((entry) => entry.score >= 0)
+    .sort((a, b) => b.score - a.score);
+
+  return {
+    rawVoices: scored.map((s) => s.v),
+    voices: scored.map(({ v }) => ({
+      voiceURI: v.voiceURI,
+      name: v.name,
+      lang: v.lang,
+      isNatural: /natural|online|neural|google|premium|enhanced/i.test(v.name),
+    })),
+  };
+}
+
+export function splitTextForSpeech(text: string, language: Language): string[] {
+  const cleaned = text.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return [];
+
+  const regex =
+    language === 'zh'
+      ? /[^。！？；\n]+[。！？；]?/g
+      : /[^.!?\n]+[.!?]?/g;
+
+  const rawSegments = (cleaned.match(regex) || [cleaned])
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Merge overly short segments (< 8 chars) with the next one so rhythm sounds fluent
+  const merged: string[] = [];
+  for (const seg of rawSegments) {
+    if (merged.length > 0 && merged[merged.length - 1].length < 10) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${seg}`.trim();
+    } else {
+      merged.push(seg);
+    }
+  }
+  return merged;
+}
+
+export function useSpeechReader(language: Language) {
+  const supported =
+    typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
+  const [rate, setRate] = useState<number>(1.0);
+  const [status, setStatus] = useState<'idle' | 'playing' | 'paused'>('idle');
+  const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [totalChunks, setTotalChunks] = useState<number>(0);
+  const [currentChunkText, setCurrentChunkText] = useState<string>('');
+
+  const chunksRef = useRef<string[]>([]);
+  const indexRef = useRef<number>(0);
+  const cancelledRef = useRef<boolean>(false);
+  const rateRef = useRef<number>(rate);
+  const voiceURIRef = useRef<string>(selectedVoiceURI);
+  const langRef = useRef<Language>(language);
+
+  rateRef.current = rate;
+  voiceURIRef.current = selectedVoiceURI;
+  langRef.current = language;
+
+  const refreshVoices = useCallback(() => {
+    const ranked = getRankedVoices(langRef.current);
+    setVoices(ranked.voices);
+    if (
+      ranked.voices.length > 0 &&
+      !ranked.voices.some((v) => v.voiceURI === voiceURIRef.current)
+    ) {
+      setSelectedVoiceURI(ranked.voices[0].voiceURI);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!supported) return;
+    refreshVoices();
+    const handleVoicesChanged = () => refreshVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged);
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', handleVoicesChanged);
+    };
+  }, [supported, language, refreshVoices]);
+
+  const stop = useCallback(() => {
+    if (!supported) return;
+    cancelledRef.current = true;
+    window.speechSynthesis.cancel();
+    chunksRef.current = [];
+    indexRef.current = 0;
+    setStatus('idle');
+    setCurrentIndex(0);
+    setTotalChunks(0);
+    setCurrentChunkText('');
+  }, [supported]);
+
+  useEffect(() => {
+    return () => {
+      if (supported) {
+        cancelledRef.current = true;
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [supported]);
+
+  const speakChunkAt = useCallback(
+    (idx: number) => {
+      if (!supported || cancelledRef.current) return;
+      const chunks = chunksRef.current;
+      if (idx >= chunks.length) {
+        setStatus('idle');
+        setCurrentIndex(0);
+        setTotalChunks(0);
+        setCurrentChunkText('');
+        return;
+      }
+
+      indexRef.current = idx;
+      setCurrentIndex(idx + 1);
+      setCurrentChunkText(chunks[idx]);
+
+      const utterance = new SpeechSynthesisUtterance(chunks[idx]);
+      const { rawVoices } = getRankedVoices(langRef.current);
+      const chosen =
+        rawVoices.find((v) => v.voiceURI === voiceURIRef.current) || rawVoices[0];
+
+      if (chosen) {
+        utterance.voice = chosen;
+        utterance.lang = chosen.lang;
+      } else {
+        utterance.lang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
+      }
+      utterance.rate = rateRef.current;
+      utterance.pitch = 1.0;
+
+      utterance.onend = () => {
+        if (!cancelledRef.current) {
+          speakChunkAt(idx + 1);
+        }
+      };
+      utterance.onerror = () => {
+        if (!cancelledRef.current) {
+          setStatus('idle');
+        }
+      };
+
+      window.speechSynthesis.speak(utterance);
+    },
+    [supported]
+  );
+
+  const speak = useCallback(
+    (text: string) => {
+      if (!supported) return;
+      const chunks = splitTextForSpeech(text, langRef.current);
+      if (chunks.length === 0) return;
+
+      cancelledRef.current = true;
+      window.speechSynthesis.cancel();
+
+      window.setTimeout(() => {
+        cancelledRef.current = false;
+        chunksRef.current = chunks;
+        setTotalChunks(chunks.length);
+        setStatus('playing');
+        speakChunkAt(0);
+      }, 40);
+    },
+    [supported, speakChunkAt]
+  );
+
+  const pause = useCallback(() => {
+    if (!supported || status !== 'playing') return;
+    window.speechSynthesis.pause();
+    setStatus('paused');
+  }, [supported, status]);
+
+  const resume = useCallback(() => {
+    if (!supported || status !== 'paused') return;
+    window.speechSynthesis.resume();
+    setStatus('playing');
+  }, [supported, status]);
+
+  return {
+    supported,
+    voices,
+    selectedVoiceURI,
+    setSelectedVoiceURI,
+    rate,
+    setRate,
+    status,
+    currentIndex,
+    totalChunks,
+    currentChunkText,
+    speak,
+    pause,
+    resume,
+    stop,
+  };
+}
