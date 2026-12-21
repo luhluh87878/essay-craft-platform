@@ -40,8 +40,8 @@ export function buildEssayReviewPrompt(params: {
 
 【核心批改鐵律 — 必須嚴格遵守】
 1. 絕對不可以為了追求「華麗文筆」而任意改動作者原意，也不得堆砌生硬、浮誇、矯揉造作的成語或艱深詞彙。
-2. 絕對不可以把使用者的文章改成千篇一律的「考場 AI 範文腔」。
-3. 修改版本（stylePreservingRevision）必須以作者原稿為骨架，保留其視角、真誠情感、原有節奏與個人特色，僅修正必須修正的語病、邏輯斷裂與不通順處。
+2. 絕對不可以把使用者的文章改成千篇一律的「考場 AI 範文腔」，必須保留作者的立意核心、視角與真誠情感。
+3. 修改版本（stylePreservingRevision）必須以作者原稿的基礎結構與思想骨幹為核心，在此之上「全面將句子打磨升級為佳句等級」（強化畫面感、精準修辭、句式節奏與文學張力），並「依照台灣學測國寫規定字數（約 500～650 字）自然延長文章、補充具體細節、例證、情感層次或論述深度」，使全篇達到學測高分佳作水準。
 4. 嚴格區分 "must_fix"（必須修正：錯別字、病句、離題、邏輯跳躍、標點錯誤）與 "optional_polish"（可選優化：詞彙精準度、畫面感、修辭層次）。
 5. 評分必須標示為 AI 輔助診斷參考，不可冒充正式大考閱卷結果。
 ${!hasPrompt ? '6. 注意：本篇為使用者自由上傳、未指定題目的文章，請就文章本身的立意主題評估「切題與主題聚焦程度」。' : ''}
@@ -104,7 +104,7 @@ ${essayText}
     }
   ],
   "actionableSuggestions": ["具體可執行的 3-5 條提升建議"],
-  "stylePreservingRevision": "完整修改後文章，以雙換行分段，保留作者原本語氣與思想骨幹",
+  "stylePreservingRevision": "完整升級後文章，以雙換行分段：在原稿基礎結構與立意上，將全篇句子打磨為佳句等級，並依學測國寫規定字數（約 500～650 字）自然延長並補充細節、例證與思辨內容",
   "stylePreservationNotes": "簡述這次修改刻意保留了作者哪些原味特色，避免過度改寫",
   "errorCategoriesDetected": ["本次實際出現的 1-4 個簡短問題標籤"],
   "styleObservation": {
@@ -132,10 +132,11 @@ ${essayText}
 
 [CRITICAL GRADING RULES]
 1. NEVER rewrite the student's essay into an artificial, overly ornate, or generic AI template filled with pretentious GRE words.
-2. Preserve the student's authentic ideas, voice, and realistic high-school-to-advanced English register.
-3. Strictly separate "must_fix" (grammar errors, tense inconsistency, subject-verb agreement, Chinglish, spelling, topic relevance) from "optional_polish" (collocation upgrade, sentence variety, smoother transition).
-4. Write all explanations, diagnoses, reasons, and suggestions in clear Traditional Chinese (繁體中文) mixed with exact English quotes/examples.
-${!hasPrompt ? '5. Note: This essay was uploaded freely without a fixed prompt. Evaluate Content/Relevance based on how well the essay develops its own central topic.' : ''}
+2. Preserve the student's authentic core ideas and voice, while building upon their base structure to elevate ALL sentences to high-scoring model-sentence quality (natural collocations, vivid phrasing, and varied sentence structures such as participles, relative clauses, and smooth transitions).
+3. Expand and enrich the essay to meet Taiwan GSAT English writing length requirements (at least 120 words, ideally 160-220 words for high-scoring essays) by naturally adding concrete details, examples, sensory descriptions, or deeper reasoning in stylePreservingRevision.
+4. Strictly separate "must_fix" (grammar errors, tense inconsistency, subject-verb agreement, Chinglish, spelling, topic relevance) from "optional_polish" (collocation upgrade, sentence variety, smoother transition).
+5. Write all explanations, diagnoses, reasons, and suggestions in clear Traditional Chinese (繁體中文) mixed with exact English quotes/examples.
+${!hasPrompt ? '6. Note: This essay was uploaded freely without a fixed prompt. Evaluate Content/Relevance based on how well the essay develops its own central topic.' : ''}
 
 [Rubric] ${rubricNameEn}
 [Essay Type] ${essay.essayType}
@@ -195,7 +196,7 @@ Return this exact JSON schema:
     }
   ],
   "actionableSuggestions": ["3-5 concrete, actionable improvement tips in Traditional Chinese"],
-  "stylePreservingRevision": "Full revised English essay separated by double newlines, preserving student's voice and ideas",
+  "stylePreservingRevision": "Full upgraded English essay separated by double newlines: built on the student's core structure and ideas, elevate all sentences to high-scoring model-sentence quality (natural collocations & varied syntax), and expand content with concrete details/examples to meet GSAT length requirements (160-220 words).",
   "stylePreservationNotes": "繁體中文說明如何保留學生原本的表達習慣與論點",
   "errorCategoriesDetected": ["1-4 concise error tags in Traditional Chinese"],
   "styleObservation": {
