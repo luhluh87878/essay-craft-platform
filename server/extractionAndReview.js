@@ -108,13 +108,31 @@ ${JSON.stringify(existingSummary)}
     maxOutputTokens: 4096,
   });
 
+  return normalizeAndSaveProposals({
+    db,
+    ownerId,
+    essay,
+    review,
+    existingItems,
+    rawProposals: raw.proposals,
+  });
+}
+
+export async function normalizeAndSaveProposals({
+  db,
+  ownerId,
+  essay,
+  review,
+  existingItems,
+  rawProposals,
+}) {
   const existingById = new Map(existingItems.map((i) => [i.id, i]));
   const existingByKey = new Map(existingItems.map((i) => [i.dedupKey, i]));
   const seenKeys = new Set();
   const createdProposals = [];
   const nowIso = new Date().toISOString();
 
-  for (const p of (Array.isArray(raw.proposals) ? raw.proposals : []).slice(0, 5)) {
+  for (const p of (Array.isArray(rawProposals) ? rawProposals : []).slice(0, 6)) {
     const item = p?.proposedItem || {};
     const title = String(item.title || '').trim().slice(0, 200);
     const content = String(item.content || '').trim().slice(0, 8000);

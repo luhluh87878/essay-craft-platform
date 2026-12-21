@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  FileUp,
   GitCompare,
   History,
   Image as ImageIcon,
@@ -16,9 +17,9 @@ import {
   Play,
   Plus,
   Save,
-  Send,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   CoachRole,
@@ -34,6 +35,7 @@ import type {
   OutlineParagraph,
   ReviewSchedule,
   RubricMode,
+  WritingProfile,
 } from '../types';
 import {
   BUILTIN_PROMPTS,
@@ -52,17 +54,28 @@ import {
   createCustomPrompt,
   createEssayFromPrompt,
   createEssayVersionSnapshot,
+  createFreeUploadEssay,
   deleteCustomPrompt,
   deleteEssay,
   saveEssayDraft,
 } from '../services/firestoreService';
-import { generateAiPrompt, submitEssayForAiReview } from '../services/apiClient';
+import {
+  extractTextFromFile,
+  importPastedEssayReview,
+} from '../services/apiClient';
+import {
+  buildAiPromptGeneratorPrompt,
+  buildEssayReviewPrompt,
+} from '../services/promptBuilders';
+import { extractJsonFromPaste } from '../services/promptPasteUtils';
+import { PromptCopyPasteBox } from './PromptCopyPasteBox';
 import { ReviewReportView } from './ReviewReportView';
 
 interface PracticeCenterViewProps {
   language: Language;
   ownerId: string | null;
   preferredRubricMode: RubricMode;
+  writingProfile: WritingProfile | null;
   customPrompts: EssayPrompt[];
   essays: Essay[];
   versions: EssayVersion[];
@@ -91,6 +104,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   language,
   ownerId,
   preferredRubricMode,
+  writingProfile,
   customPrompts,
   essays,
   versions,
@@ -108,9 +122,19 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [showAiPromptModal, setShowAiPromptModal] = useState(false);
+  const [showFreeUploadModal, setShowFreeUploadModal] = useState(false);
+
+  // Free Upload Essay form (no prompt required!)
+  const essayTypes = language === 'zh' ? CHINESE_ESSAY_TYPES : ENGLISH_ESSAY_TYPES;
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadPromptText, setUploadPromptText] = useState('');
+  const [uploadType, setUploadType] = useState<EssayType>(essayTypes[0]);
+  const [uploadContent, setUploadContent] = useState('');
+  const [extractingFile, setExtractingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSaving, setUploadSaving] = useState(false);
 
   // Custom prompt form
-  const essayTypes = language === 'zh' ? CHINESE_ESSAY_TYPES : ENGLISH_ESSAY_TYPES;
   const [customTitle, setCustomTitle] = useState('');
   const [customType, setCustomType] = useState<EssayType>(essayTypes[0]);
   const [customPromptText, setCustomPromptText] = useState('');
@@ -119,12 +143,12 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   const [customImageDesc, setCustomImageDesc] = useState('');
   const [customSaving, setCustomSaving] = useState(false);
 
-  // AI prompt generator form
+  // AI prompt generator (copy-paste)
   const [aiType, setAiType] = useState<EssayType>(essayTypes[0]);
   const [aiTopicHint, setAiTopicHint] = useState('');
   const [aiTargetWeakness, setAiTargetWeakness] = useState(true);
-  const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenError, setAiGenError] = useState<string | null>(null);
+  const [aiSavingPrompt, setAiSavingPrompt] = useState(false);
 
   // Editor state
   const activeEssay = useMemo(
@@ -154,15 +178,14 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
 
   const dirtyRef = useRef(false);
 
-  // Reset type selectors when language changes
   useEffect(() => {
     const types = language === 'zh' ? CHINESE_ESSAY_TYPES : ENGLISH_ESSAY_TYPES;
     setCustomType(types[0]);
     setAiType(types[0]);
+    setUploadType(types[0]);
     setTypeFilter('all');
   }, [language]);
 
-  // Hydrate editor whenever activeEssay switches
   useEffect(() => {
     if (!activeEssay) return;
     setStep(Math.max(2, activeEssay.currentStep || 2));
@@ -180,7 +203,6 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
     dirtyRef.current = false;
   }, [activeEssay?.id]);
 
-  // Writing timer interval
   useEffect(() => {
     if (!timerRunning || !activeEssay) return;
     const id = window.setInterval(() => {
@@ -190,7 +212,6 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
     return () => window.clearInterval(id);
   }, [timerRunning, activeEssay?.id]);
 
-  // Debounced autosave (1.5s) to Firestore
   useEffect(() => {
     if (!activeEssay || !dirtyRef.current) return;
     setSaveState('saving');
@@ -286,6 +307,28 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
     [currentFullText, activeEssay?.language, language]
   );
 
+  const aiPromptGenText = useMemo(
+    () =>
+      buildAiPromptGeneratorPrompt({
+        language,
+        essayType: aiType,
+        topicHint: aiTopicHint.trim() || undefined,
+        rubricMode: preferredRubricMode,
+        writingProfile,
+        targetWeaknesses: aiTargetWeakness,
+      }),
+    [language, aiType, aiTopicHint, preferredRubricMode, writingProfile, aiTargetWeakness]
+  );
+
+  const reviewPromptText = useMemo(() => {
+    if (!activeEssay) return '';
+    return buildEssayReviewPrompt({
+      essay: { ...activeEssay, title, rubricMode },
+      essayText: currentFullText,
+      writingProfile,
+    });
+  }, [activeEssay, title, rubricMode, currentFullText, writingProfile]);
+
   const handleStartPrompt = async (prompt: EssayPrompt) => {
     const uid = ownerId || (await onRequireAuth());
     if (!uid) return;
@@ -296,6 +339,68 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
       Boolean(prompt.isDiagnostic)
     );
     onSelectEssayId(created.id);
+  };
+
+  const handleUploadFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+
+    if (file.name.toLowerCase().endsWith('.txt')) {
+      const text = await file.text();
+      setUploadContent(text.trim());
+      if (!uploadTitle.trim()) {
+        setUploadTitle(file.name.replace(/\.txt$/i, ''));
+      }
+      return;
+    }
+
+    setExtractingFile(true);
+    try {
+      const text = await extractTextFromFile(file);
+      setUploadContent(text);
+      if (!uploadTitle.trim()) {
+        setUploadTitle(file.name.replace(/\.(docx|pdf)$/i, ''));
+      }
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : '無法解析檔案內容，請確認格式。'
+      );
+    } finally {
+      setExtractingFile(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCreateFreeUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+    if (uploadContent.trim().length < 20) {
+      setUploadError('請至少輸入或上傳 20 字以上的文章內容。');
+      return;
+    }
+    setUploadSaving(true);
+    setUploadError(null);
+    try {
+      const created = await createFreeUploadEssay(uid, {
+        language,
+        essayType: uploadType,
+        rubricMode: preferredRubricMode,
+        title: uploadTitle,
+        promptText: uploadPromptText,
+        rawContent: uploadContent,
+      });
+      setShowFreeUploadModal(false);
+      setUploadTitle('');
+      setUploadPromptText('');
+      setUploadContent('');
+      onSelectEssayId(created.id);
+    } finally {
+      setUploadSaving(false);
+    }
   };
 
   const handleCreateCustomPrompt = async (e: React.FormEvent) => {
@@ -328,29 +433,33 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
     }
   };
 
-  const handleGenerateAiPrompt = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleImportAiPrompt = async (pastedText: string) => {
     const uid = ownerId || (await onRequireAuth());
     if (!uid) return;
-    setAiGenerating(true);
+    setAiSavingPrompt(true);
     setAiGenError(null);
     try {
-      const res = await generateAiPrompt({
-        language,
-        essayType: aiType,
-        topicHint: aiTopicHint.trim() || undefined,
-        rubricMode: preferredRubricMode,
-        targetWeaknesses: aiTargetWeakness,
-      });
+      const parsed = extractJsonFromPaste(pastedText) as Record<string, unknown>;
+      const promptTitle = String(parsed?.title || 'AI 生成練習題').trim();
+      const promptText = String(parsed?.promptText || '').trim();
+      if (!promptText) {
+        throw new Error('JSON 中缺少 promptText 題目說明欄位。');
+      }
       const prompt = await createCustomPrompt(uid, {
         language,
         source: 'ai_generated',
         essayType: aiType,
-        title: res.prompt.title,
-        promptText: res.prompt.promptText,
-        readingMaterial: res.prompt.readingMaterial,
-        imageDescription: res.prompt.imageDescription,
-        wordCountTarget: res.prompt.wordCountTarget,
+        title: promptTitle,
+        promptText,
+        readingMaterial: parsed?.readingMaterial
+          ? String(parsed.readingMaterial)
+          : undefined,
+        imageDescription: parsed?.imageDescription
+          ? String(parsed.imageDescription)
+          : undefined,
+        wordCountTarget: parsed?.wordCountTarget
+          ? String(parsed.wordCountTarget)
+          : undefined,
         rubricType: preferredRubricMode,
       });
       setShowAiPromptModal(false);
@@ -359,10 +468,11 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
       onSelectEssayId(created.id);
     } catch (err) {
       setAiGenError(
-        err instanceof Error ? err.message : 'AI 生成題目失敗，請稍後重試。'
+        err instanceof Error ? err.message : '題目 JSON 解析失敗，請確認格式。'
       );
+      throw err;
     } finally {
-      setAiGenerating(false);
+      setAiSavingPrompt(false);
     }
   };
 
@@ -390,25 +500,26 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
     );
   };
 
-  const handleSubmitForReview = async () => {
+  const handleImportPastedReview = async (pastedText: string) => {
     if (!activeEssay) return;
     const uid = ownerId || (await onRequireAuth());
     if (!uid) return;
 
-    const minChars = activeEssay.language === 'zh' ? 80 : 40;
+    const minChars = activeEssay.language === 'zh' ? 40 : 20;
     if (liveMetrics.wordCount < minChars) {
-      setReviewError(
+      const msg =
         activeEssay.language === 'zh'
-          ? `目前僅 ${liveMetrics.wordCount} 字，請至少撰寫 80 字以上再提交深度批改。`
-          : `Currently ${liveMetrics.wordCount} words. Please write at least 40 words before submitting for AI grading.`
-      );
-      return;
+          ? `目前僅 ${liveMetrics.wordCount} 字，請至少撰寫 40 字以上再匯入批改報告。`
+          : `Currently ${liveMetrics.wordCount} words. Please write at least 20 words first.`;
+      setReviewError(msg);
+      throw new Error(msg);
     }
 
     setSubmittingReview(true);
     setReviewError(null);
     setTimerRunning(false);
     try {
+      const parsed = extractJsonFromPaste(pastedText);
       await saveEssayDraft(activeEssay.id, activeEssay.language, {
         title,
         rubricMode,
@@ -423,17 +534,21 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
       const version = await createEssayVersionSnapshot(
         uid,
         { ...activeEssay, paragraphs, title },
-        activeEssay.currentVersionNumber === 0 ? '初稿（送審）' : `修訂版 v${activeEssay.currentVersionNumber + 1}`
+        activeEssay.currentVersionNumber === 0
+          ? '初稿（送審）'
+          : `修訂版 v${activeEssay.currentVersionNumber + 1}`
       );
-      await submitEssayForAiReview({
+      await importPastedEssayReview({
         essayId: activeEssay.id,
         versionId: version.id,
+        rawReview: parsed,
       });
       setStep(7);
     } catch (err) {
-      setReviewError(
-        err instanceof Error ? err.message : 'AI 批改失敗，請檢查連線與金鑰設定。'
-      );
+      const msg =
+        err instanceof Error ? err.message : '批改結果解析或儲存失敗，請確認格式。';
+      setReviewError(msg);
+      throw err;
     } finally {
       setSubmittingReview(false);
     }
@@ -508,19 +623,25 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
               {language === 'zh' ? '國文作文練習中心' : '英文作文練習中心'}
             </h2>
             <p className="text-xs sm:text-sm text-[#52525B] mt-1">
-              {language === 'zh'
-                ? '支援學測國寫情意/知性題、材料作文、閱讀寫作與敘事議論，提供 8 步驟引導式寫作工作坊。'
-                : '支援學測英文主題寫作、圖片寫作、個人經驗、議論文與書信文體，提供 8 步驟結構化寫作流程。'}
+              可直接上傳自己的文章（免訂題目），或從歷屆題庫／提示詞自訂題目開始 8 步驟寫作練習。
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              onClick={() => setShowFreeUploadModal(true)}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer ${accentBtn}`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>上傳／貼上我的文章（免訂題目）</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowAiPromptModal(true)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer ${accentBtn}`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] bg-white hover:bg-[#1E3A5F]/5 text-xs font-medium cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>AI 生成專屬題目</span>
+              <span>AI 出題（複製提示詞）</span>
             </button>
             <button
               type="button"
@@ -694,6 +815,124 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           ))}
         </div>
 
+        {/* Free Upload / Paste Own Article Modal (No Prompt Required) */}
+        {showFreeUploadModal && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <form
+              onSubmit={handleCreateFreeUpload}
+              className="bg-white rounded-xl border border-[#E5E4DF] max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            >
+              <div>
+                <h3 className="font-serif-zh text-lg font-bold text-[#18181B]">
+                  上傳或貼上自己的{language === 'zh' ? '國文' : '英文'}文章（免訂題目）
+                </h3>
+                <p className="text-xs text-[#71717A] mt-0.5">
+                  不需要先選題或自訂題目，直接上傳 `.txt / .docx / .pdf` 或貼上文章內容即可進入編輯器與複製批改提示詞。
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#52525B] mb-1">
+                    文章文體類型（選填）
+                  </label>
+                  <select
+                    value={uploadType}
+                    onChange={(e) => setUploadType(e.target.value as EssayType)}
+                    className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                  >
+                    {essayTypes.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#52525B] mb-1">
+                    文章標題（選填，留空將自動命名）
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadTitle}
+                    onChange={(e) => setUploadTitle(e.target.value)}
+                    placeholder="可不填（系統會自動以首行或日期命名）"
+                    className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1">
+                  題目說明／背景（選填，可完全不填）
+                </label>
+                <input
+                  type="text"
+                  value={uploadPromptText}
+                  onChange={(e) => setUploadPromptText(e.target.value)}
+                  placeholder="若為自由寫作或隨筆可留空"
+                  className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-[#52525B]">
+                    文章正文 *（貼上文字或從檔案匯入）
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] hover:bg-[#1E3A5F]/5 text-xs font-medium cursor-pointer">
+                    {extractingFile ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileUp className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {extractingFile ? '解析檔案中...' : '匯入 .txt / .docx / .pdf'}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".txt,.docx,.pdf,text/plain"
+                      onChange={handleUploadFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <textarea
+                  required
+                  rows={8}
+                  value={uploadContent}
+                  onChange={(e) => setUploadContent(e.target.value)}
+                  placeholder="直接貼上你的文章內容（空行會自動分段）..."
+                  className="w-full p-3 text-sm border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F]"
+                />
+              </div>
+
+              {uploadError && (
+                <p className="text-xs text-red-700 bg-red-50 p-2.5 rounded border border-red-200">
+                  {uploadError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E4DF]">
+                <button
+                  type="button"
+                  onClick={() => setShowFreeUploadModal(false)}
+                  className="px-4 py-2 text-xs font-medium border border-[#E5E4DF] rounded-lg cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={uploadSaving || extractingFile}
+                  className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  {uploadSaving ? '建立中...' : '匯入文章並進入工作坊'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* Custom Prompt Modal */}
         {showCustomModal && (
           <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -775,7 +1014,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
                     rows={2}
                     value={customImageDesc}
                     onChange={(e) => setCustomImageDesc(e.target.value)}
-                    placeholder="圖片情境文字描述（供 AI 批改精準判讀是否切合圖片內容）"
+                    placeholder="圖片情境文字描述"
                     className="w-full px-3 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
                   />
                 </div>
@@ -800,43 +1039,51 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           </div>
         )}
 
-        {/* AI Prompt Modal */}
+        {/* AI Prompt Generator Modal (Copy-Paste) */}
         {showAiPromptModal && (
           <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-            <form
-              onSubmit={handleGenerateAiPrompt}
-              className="bg-white rounded-xl border border-[#E5E4DF] max-w-md w-full p-6 space-y-4"
-            >
-              <h3 className="font-serif-zh text-lg font-bold">
-                AI 生成{language === 'zh' ? '國文' : '英文'}專屬練習題
-              </h3>
-              <div>
-                <label className="block text-xs font-medium text-[#52525B] mb-1">
-                  指定題型
-                </label>
-                <select
-                  value={aiType}
-                  onChange={(e) => setAiType(e.target.value as EssayType)}
-                  className="w-full px-3 py-2 text-sm border border-[#E5E4DF] rounded-lg"
+            <div className="bg-white rounded-xl border border-[#E5E4DF] max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif-zh text-lg font-bold">
+                  AI 生成{language === 'zh' ? '國文' : '英文'}練習題（複製提示詞模式）
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowAiPromptModal(false)}
+                  className="text-xs text-[#71717A] hover:text-[#18181B] cursor-pointer"
                 >
-                  {essayTypes.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
+                  關閉
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-[#52525B] mb-1">
-                  想練習的主題方向（選填）
-                </label>
-                <input
-                  type="text"
-                  value={aiTopicHint}
-                  onChange={(e) => setAiTopicHint(e.target.value)}
-                  placeholder="例如：人工智慧、時間與選擇、校園回憶..."
-                  className="w-full px-3 py-2 text-sm border border-[#E5E4DF] rounded-lg"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#52525B] mb-1">
+                    指定題型
+                  </label>
+                  <select
+                    value={aiType}
+                    onChange={(e) => setAiType(e.target.value as EssayType)}
+                    className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                  >
+                    {essayTypes.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#52525B] mb-1">
+                    想練習的主題方向（選填）
+                  </label>
+                  <input
+                    type="text"
+                    value={aiTopicHint}
+                    onChange={(e) => setAiTopicHint(e.target.value)}
+                    placeholder="例如：人工智慧、時間與選擇..."
+                    className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                  />
+                </div>
               </div>
               <label className="flex items-start gap-2 text-xs text-[#3F3F46] cursor-pointer">
                 <input
@@ -846,32 +1093,19 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
                   className="mt-0.5"
                 />
                 <span>
-                  結合我的個人學習檔案與常見問題，設計針對性訓練題目
+                  在提示詞中帶入我的常見寫作問題，請 AI 設計針對性題目
                 </span>
               </label>
-              {aiGenError && (
-                <p className="text-xs text-red-700 bg-red-50 p-2.5 rounded border border-red-200">
-                  {aiGenError}
-                </p>
-              )}
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAiPromptModal(false)}
-                  className="px-4 py-2 text-xs font-medium border border-[#E5E4DF] rounded-lg cursor-pointer"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={aiGenerating}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-60"
-                >
-                  {aiGenerating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{aiGenerating ? 'AI 出題中...' : '立即生成題目'}</span>
-                </button>
-              </div>
-            </form>
+
+              <PromptCopyPasteBox
+                title="專屬出題提示詞"
+                promptText={aiPromptGenText}
+                submitLabel="匯入題目並開始寫作"
+                busy={aiSavingPrompt}
+                error={aiGenError}
+                onSubmitPaste={handleImportAiPrompt}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -931,7 +1165,6 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           </div>
         </div>
 
-        {/* Metrics + Timer + Snapshot */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="px-2.5 py-1.5 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] font-medium">
             {liveMetrics.wordCount} {activeEssay.language === 'zh' ? '字' : 'words'} ·{' '}
@@ -1025,7 +1258,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           </div>
           {essayVersions.length < 2 ? (
             <p className="text-xs text-[#71717A]">
-              目前已保存 {essayVersions.length} 個版本。點擊「存版本」或提交 AI 批改即可累積多版本並在此逐字比較修改前後差異。
+              目前已保存 {essayVersions.length} 個版本。點擊「存版本」或匯入 AI 批改報告即可累積多版本並在此逐字比較修改前後差異。
             </p>
           ) : (
             <div className="space-y-3">
@@ -1087,7 +1320,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
         </section>
       )}
 
-      {/* STEP 2: 理解題目要求 */}
+      {/* STEP 2 */}
       {step === 2 && (
         <section className="editorial-card p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -1207,7 +1440,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
         </section>
       )}
 
-      {/* STEP 3: 思考切入角度 + 連結素材庫 */}
+      {/* STEP 3 */}
       {step === 3 && (
         <section className="editorial-card p-6 space-y-5">
           <div className="flex items-center justify-between gap-2">
@@ -1289,7 +1522,6 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
             </div>
           </div>
 
-          {/* Link Materials from Knowledge Vault */}
           <div className="pt-4 border-t border-[#E5E4DF] space-y-2">
             <h4 className="text-xs font-bold text-[#18181B]">
               勾選個人知識與素材庫中可搭配的項目（已選 {linkedMaterialIds.length}）
@@ -1361,7 +1593,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
         </section>
       )}
 
-      {/* STEP 4: 建立文章架構 */}
+      {/* STEP 4 */}
       {step === 4 && (
         <section className="editorial-card p-6 space-y-4">
           <div className="flex items-center justify-between">
@@ -1465,10 +1697,9 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
         </section>
       )}
 
-      {/* STEP 5 & 6: 專業分段編輯器 + 提交批改 */}
+      {/* STEP 5 & 6: 專業分段編輯器 + 複製提示詞批改 */}
       {(step === 5 || step === 6) && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Main Writing Surface */}
           <div className="lg:col-span-2 space-y-4">
             {paragraphs.map((p, idx) => (
               <div key={p.id} className="editorial-card p-4 sm:p-5 space-y-2.5">
@@ -1562,13 +1793,6 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
               <span>新增段落</span>
             </button>
 
-            {reviewError && (
-              <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{reviewError}</span>
-              </div>
-            )}
-
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <button
                 type="button"
@@ -1579,31 +1803,40 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
                     activeEssay.id
                   )
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#E5E4DF] bg-white hover:bg-[#FAFAF8] text-xs font-medium text-[#18181B] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E5E4DF] bg-white hover:bg-[#FAFAF8] text-xs font-medium text-[#18181B] cursor-pointer"
               >
                 <MessageSquareText className="w-4 h-4 text-[#1E3A5F]" />
                 <span>卡關了？請語言教練引導</span>
               </button>
 
-              <button
-                type="button"
-                disabled={submittingReview}
-                onClick={handleSubmitForReview}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
-              >
-                {submittingReview ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>AI 深度批改與風格診斷中...</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-4 h-4" />
-                    <span>提交 AI 深度批改</span>
-                  </>
-                )}
-              </button>
+              {step === 5 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep(6);
+                    dirtyRef.current = true;
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>前往 Step 6：產生 AI 批改提示詞</span>
+                </button>
+              )}
             </div>
+
+            {step === 6 && (
+              <div className="pt-2">
+                <PromptCopyPasteBox
+                  title="步驟 6：AI 深度批改（複製提示詞 → 貼上批改 JSON）"
+                  subtitle="本提示詞已包含你的個人風格檔案、評分標準與禁止範文腔規則。複製給 AI 後，將完整 JSON 貼回下方即可產生 A–G 批改報告並更新個人風格。"
+                  promptText={reviewPromptText}
+                  submitLabel="解析並儲存深度批改報告"
+                  busy={submittingReview}
+                  error={reviewError}
+                  onSubmitPaste={handleImportPastedReview}
+                />
+              </div>
+            )}
           </div>
 
           {/* Right Reference Sidebar */}
@@ -1651,7 +1884,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
         </div>
       )}
 
-      {/* STEP 7 & 8: AI 深度批改報告與學習內容保存 */}
+      {/* STEP 7 & 8 */}
       {(step === 7 || step === 8) && latestReview && ownerId && (
         <ReviewReportView
           ownerId={ownerId}
@@ -1673,14 +1906,14 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
         <div className="editorial-card p-8 text-center space-y-2">
           <CheckCircle2 className="w-7 h-7 text-[#A1A1AA] mx-auto" />
           <p className="text-sm font-medium text-[#18181B]">
-            本篇文章尚未提交 AI 批改
+            本篇文章尚未匯入 AI 批改報告
           </p>
           <button
             type="button"
-            onClick={() => setStep(5)}
+            onClick={() => setStep(6)}
             className="px-4 py-2 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium cursor-pointer"
           >
-            回到編輯器撰寫並提交批改
+            前往 Step 6 產生批改提示詞
           </button>
         </div>
       )}

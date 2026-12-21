@@ -197,6 +197,95 @@ export async function createEssayFromPrompt(
   }
 }
 
+export async function createFreeUploadEssay(
+  ownerId: string,
+  params: {
+    language: Language;
+    essayType: EssayType;
+    rubricMode: RubricMode;
+    title?: string;
+    promptText?: string;
+    rawContent: string;
+  }
+): Promise<Essay> {
+  const now = new Date().toISOString();
+  const roles = params.language === 'zh' ? PARAGRAPH_ROLES_ZH : PARAGRAPH_ROLES_EN;
+  const cleaned = params.rawContent.replace(/\r\n/g, '\n').trim();
+  const rawParas = cleaned
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const finalParas =
+    rawParas.length > 0
+      ? rawParas
+      : cleaned
+          .split(/\n+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+
+  const paragraphs: EssayParagraph[] = (finalParas.length > 0 ? finalParas : ['']).map(
+    (content, idx) => ({
+      id: `up_${Date.now()}_${idx}`,
+      role: roles[Math.min(idx, roles.length - 1)],
+      content,
+    })
+  );
+
+  const outlineParagraphs: OutlineParagraph[] = paragraphs.map((p) => ({
+    id: p.id,
+    role: p.role,
+    mainPoint: '',
+    supportingDetail: '',
+  }));
+
+  const fullText = joinParagraphs(paragraphs).slice(0, 30000);
+  const metrics = countEssayMetrics(fullText, params.language);
+  const dateTag = new Date().toLocaleDateString('zh-TW', {
+    month: 'numeric',
+    day: 'numeric',
+  });
+  const fallbackTitle =
+    cleaned.split(/\n/)[0]?.trim().slice(0, 24) ||
+    `自傳文章 (${dateTag})`;
+  const finalTitle = (params.title?.trim() || fallbackTitle).slice(0, 200);
+  const finalPromptTitle = params.promptText?.trim()
+    ? finalTitle
+    : '自由上傳文章（未指定題目）';
+
+  const payload: Record<string, unknown> = {
+    ownerId,
+    language: params.language,
+    promptId: `free_upload_${Date.now()}`,
+    promptTitle: finalPromptTitle,
+    promptText: (params.promptText?.trim() || '自由寫作／未指定題目').slice(0, 8000),
+    essayType: params.essayType,
+    rubricMode: params.rubricMode,
+    isDiagnostic: false,
+    status: 'drafting',
+    currentStep: 5,
+    title: finalTitle,
+    understandingNotes: '',
+    brainstormAngles: [],
+    outlineParagraphs,
+    paragraphs,
+    fullText,
+    wordCount: metrics.wordCount,
+    sentenceCount: metrics.sentenceCount,
+    writingDurationSeconds: 0,
+    currentVersionNumber: 0,
+    linkedMaterialIds: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    const docRef = await addDoc(collection(db, 'essays'), payload);
+    return { id: docRef.id, ...(payload as Omit<Essay, 'id'>) };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'essays');
+  }
+}
+
 export async function saveEssayDraft(
   essayId: string,
   language: Language,

@@ -1,14 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
+  ClipboardPaste,
+  Copy,
   Loader2,
   MessageSquareText,
-  Send,
   Trash2,
   X,
 } from 'lucide-react';
-import type { CoachConversation, CoachRole, Language } from '../types';
-import { sendCoachChatMessage } from '../services/apiClient';
+import type {
+  CoachConversation,
+  CoachRole,
+  EssayReview,
+  Language,
+  WritingProfile,
+} from '../types';
+import { importCoachTurn } from '../services/apiClient';
+import { buildCoachPrompt } from '../services/promptBuilders';
+import { copyTextToClipboard } from '../services/promptPasteUtils';
 import { deleteCoachConversation } from '../services/firestoreService';
 
 interface AiCoachDrawerProps {
@@ -19,6 +29,8 @@ interface AiCoachDrawerProps {
   contextType: 'global' | 'essay' | 'knowledge' | 'review' | 'style';
   contextId?: string;
   contextSnapshot?: string;
+  writingProfile: WritingProfile | null;
+  recentReviews: EssayReview[];
   conversations: CoachConversation[];
   onRequireAuth: () => Promise<string | null>;
 }
@@ -70,12 +82,16 @@ export const AiCoachDrawer: React.FC<AiCoachDrawerProps> = ({
   contextType,
   contextId,
   contextSnapshot,
+  writingProfile,
+  recentReviews,
   conversations,
   onRequireAuth,
 }) => {
   const [role, setRole] = useState<CoachRole>(initialRole);
-  const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [pastedReply, setPastedReply] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -96,35 +112,80 @@ export const AiCoachDrawer: React.FC<AiCoachDrawerProps> = ({
     }
   }, [activeConversation?.messages.length, open]);
 
-  if (!open) return null;
-
   const roleMeta = COACH_ROLES.find((r) => r.id === role) || COACH_ROLES[0];
 
-  const handleSend = async (textToSend?: string) => {
-    const content = (textToSend ?? input).trim();
-    if (!content) return;
+  const generatedPrompt = useMemo(() => {
+    const q = question.trim() || roleMeta.starter;
+    return buildCoachPrompt({
+      coachRole: role,
+      language,
+      writingProfile,
+      recentReviews: recentReviews.filter((r) => r.language === language).slice(0, 3),
+      contextSnapshot,
+      historyMessages: activeConversation?.messages || [],
+      userMessage: q,
+    });
+  }, [
+    question,
+    roleMeta.starter,
+    role,
+    language,
+    writingProfile,
+    recentReviews,
+    contextSnapshot,
+    activeConversation?.messages,
+  ]);
+
+  if (!open) return null;
+
+  const handleCopyPrompt = async (customQ?: string) => {
+    if (customQ) setQuestion(customQ);
+    const promptToCopy = customQ
+      ? buildCoachPrompt({
+          coachRole: role,
+          language,
+          writingProfile,
+          recentReviews: recentReviews.filter((r) => r.language === language).slice(0, 3),
+          contextSnapshot,
+          historyMessages: activeConversation?.messages || [],
+          userMessage: customQ,
+        })
+      : generatedPrompt;
+    const ok = await copyTextToClipboard(promptToCopy);
+    if (ok) {
+      setCopiedPrompt(true);
+      window.setTimeout(() => setCopiedPrompt(false), 2500);
+    }
+  };
+
+  const handleSaveTurn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = question.trim() || roleMeta.starter;
+    const reply = pastedReply.trim();
+    if (!reply) return;
     const uid = await onRequireAuth();
     if (!uid) return;
 
-    setSending(true);
+    setSaving(true);
     setError(null);
-    setInput('');
     try {
-      await sendCoachChatMessage({
+      await importCoachTurn({
         conversationId: activeConversation?.id,
         coachRole: role,
         language,
         contextType,
         contextId,
-        contextSnapshot,
-        message: content,
+        userMessage: q,
+        assistantReply: reply,
       });
+      setQuestion('');
+      setPastedReply('');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : '教練目前無法回應，請稍後重試。'
+        err instanceof Error ? err.message : '儲存教練回覆失敗，請稍後重試。'
       );
     } finally {
-      setSending(false);
+      setSaving(false);
     }
   };
 
@@ -137,10 +198,10 @@ export const AiCoachDrawer: React.FC<AiCoachDrawerProps> = ({
             <MessageSquareText className="w-5 h-5 text-[#1E3A5F]" />
             <div>
               <h3 className="font-serif-zh text-base font-bold text-[#18181B]">
-                AI 個人寫作教練
+                AI 個人寫作教練（複製提示詞模式）
               </h3>
               <p className="text-[11px] text-[#71717A]">
-                蘇格拉底式引導 · 讀取你的{language === 'zh' ? '國文' : '英文'}個人學習檔案
+                蘇格拉底式引導 · 帶入你的{language === 'zh' ? '國文' : '英文'}個人學習檔案
               </p>
             </div>
           </div>
@@ -185,23 +246,23 @@ export const AiCoachDrawer: React.FC<AiCoachDrawerProps> = ({
           </div>
           <p className="text-[11px] text-[#52525B]">
             <span className="font-semibold text-[#18181B]">{roleMeta.label}：</span>
-            {roleMeta.tagline}（優先提問與引導，不直接代寫整篇文章）
+            {roleMeta.tagline}（優先提問引導，不直接代寫）
           </p>
         </div>
 
-        {/* Message List */}
+        {/* Message History */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
           {!activeConversation || activeConversation.messages.length === 0 ? (
-            <div className="py-8 space-y-4">
-              <p className="text-xs text-[#71717A] text-center leading-relaxed">
-                教練已準備好結合你的寫作風格、常見錯誤與當前頁面脈絡與你討論。你可以直接發問，或點擊下方起手問題：
+            <div className="py-4 space-y-3">
+              <p className="text-xs text-[#71717A] leading-relaxed">
+                在下方輸入你的問題並點「複製教練提示詞」，貼到你常用的 AI 後，再把 AI 的回覆貼回儲存即可累積完整指導紀錄：
               </p>
               <button
                 type="button"
-                onClick={() => handleSend(roleMeta.starter)}
-                className="w-full p-3.5 rounded-lg border border-[#E5E4DF] bg-[#FAFAF8] hover:border-[#1E3A5F] text-left text-xs text-[#18181B] leading-relaxed cursor-pointer"
+                onClick={() => handleCopyPrompt(roleMeta.starter)}
+                className="w-full p-3 rounded-lg border border-[#E5E4DF] bg-[#FAFAF8] hover:border-[#1E3A5F] text-left text-xs text-[#18181B] leading-relaxed cursor-pointer"
               >
-                「{roleMeta.starter}」
+                一鍵填入並複製起手題：「{roleMeta.starter}」
               </button>
             </div>
           ) : (
@@ -224,12 +285,6 @@ export const AiCoachDrawer: React.FC<AiCoachDrawerProps> = ({
               </div>
             ))
           )}
-          {sending && (
-            <div className="flex items-center gap-2 text-xs text-[#71717A] px-2">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{roleMeta.label}思考中...</span>
-            </div>
-          )}
           {error && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -238,34 +293,59 @@ export const AiCoachDrawer: React.FC<AiCoachDrawerProps> = ({
           )}
         </div>
 
-        {/* Input Form */}
+        {/* Prompt Copy & Paste Reply Panel */}
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSend();
-          }}
-          className="p-3 border-t border-[#E5E4DF] bg-white flex items-end gap-2"
+          onSubmit={handleSaveTurn}
+          className="p-3 border-t border-[#E5E4DF] bg-[#FAFAF8] space-y-2.5"
         >
-          <textarea
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            placeholder={`向${roleMeta.label}提問或貼上想討論的句子...`}
-            className="flex-1 px-3 py-2 text-xs sm:text-sm border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F] resize-none"
-          />
-          <button
-            type="submit"
-            disabled={sending || !input.trim()}
-            className="p-2.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white disabled:opacity-50 cursor-pointer shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
+          <div className="flex items-end gap-2">
+            <textarea
+              rows={2}
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={`1. 輸入你想問${roleMeta.label}的問題...`}
+              className="flex-1 px-3 py-2 text-xs bg-white border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F] resize-none"
+            />
+            <button
+              type="button"
+              onClick={() => handleCopyPrompt()}
+              className="px-3 py-2 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              {copiedPrompt ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>已複製</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>複製提示詞</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-end gap-2">
+            <textarea
+              rows={2}
+              value={pastedReply}
+              onChange={(e) => setPastedReply(e.target.value)}
+              placeholder="2. 將 AI 教練回覆貼在這裡以保存對話紀錄..."
+              className="flex-1 px-3 py-2 text-xs bg-white border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F] resize-none"
+            />
+            <button
+              type="submit"
+              disabled={saving || !pastedReply.trim()}
+              className="px-3 py-2 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              {saving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ClipboardPaste className="w-3.5 h-3.5" />
+              )}
+              <span>記錄回覆</span>
+            </button>
+          </div>
         </form>
       </div>
     </div>

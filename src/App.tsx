@@ -361,6 +361,7 @@ export function App() {
           language={activeLanguage}
           ownerId={user?.uid || null}
           preferredRubricMode={userProfile?.preferredRubricMode || 'gsat'}
+          writingProfile={activeWritingProfile}
           customPrompts={customPrompts}
           essays={essays}
           versions={versions}
@@ -427,6 +428,8 @@ export function App() {
         contextType={coachContextType}
         contextId={coachContextId}
         contextSnapshot={coachContextSnap}
+        writingProfile={activeWritingProfile}
+        recentReviews={reviews}
         conversations={coachConversations}
         onRequireAuth={handleSignIn}
       />

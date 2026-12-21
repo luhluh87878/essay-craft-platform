@@ -2,20 +2,15 @@ import { auth } from '../firebase';
 import type {
   CoachRole,
   EssayReview,
-  EssayType,
   ExtractionProposal,
   Language,
-  ReviewExercise,
-  ReviewMode,
-  RubricMode,
-  SrsRating,
   WritingProfile,
 } from '../types';
 
 async function authFetch<T>(path: string, body?: unknown): Promise<T> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('請先登入 Google 帳號後再使用 AI 服務。');
+    throw new Error('請先登入 Google 帳號後再執行此操作。');
   }
   const token = await user.getIdToken();
   const res = await fetch(path, {
@@ -38,116 +33,65 @@ async function authFetch<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
-export async function checkApiHealth(): Promise<{
-  ok: boolean;
-  aiConfigured: boolean;
-  gradingModel: string;
-  fastModel: string;
-}> {
-  const res = await fetch('/api/health');
-  return res.json();
+export async function extractTextFromFile(file: File): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('請先登入 Google 帳號後再上傳檔案。');
+  }
+  const token = await user.getIdToken();
+  const form = new FormData();
+  form.append('file', file);
+
+  const res = await fetch('/api/extract-text', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || '檔案解析失敗，請確認格式。');
+  }
+  return String(data.text || '');
 }
 
-export async function generateAiPrompt(params: {
-  language: Language;
-  essayType: EssayType;
-  topicHint?: string;
-  rubricMode: RubricMode;
-  targetWeaknesses: boolean;
-}) {
-  return authFetch<{
-    prompt: {
-      title: string;
-      promptText: string;
-      readingMaterial?: string;
-      imageDescription?: string;
-      wordCountTarget: string;
-    };
-  }>('/api/prompts/generate', params);
-}
-
-export async function submitEssayForAiReview(params: {
+export async function importPastedEssayReview(params: {
   essayId: string;
   versionId: string;
+  rawReview: unknown;
 }) {
   return authFetch<{
     review: EssayReview;
     updatedProfile: WritingProfile;
-  }>(`/api/essays/${encodeURIComponent(params.essayId)}/review`, {
+  }>(`/api/essays/${encodeURIComponent(params.essayId)}/import-review`, {
     versionId: params.versionId,
+    rawReview: params.rawReview,
   });
 }
 
-export async function extractKnowledgeFromReview(reviewId: string) {
+export async function importPastedExtraction(params: {
+  reviewId: string;
+  rawExtraction: unknown;
+}) {
   return authFetch<{
     proposals: ExtractionProposal[];
-  }>(`/api/reviews/${encodeURIComponent(reviewId)}/extract-knowledge`, {});
+  }>(`/api/reviews/${encodeURIComponent(params.reviewId)}/import-extraction`, {
+    rawExtraction: params.rawExtraction,
+  });
 }
 
-export async function transformLifeExperience(params: {
-  title: string;
-  rawExperience: string;
-  languageFocus: Language | 'both';
-}) {
-  return authFetch<{
-    refinedContent: string;
-    tags: string[];
-    applicableTopics: string[];
-    extensibleArguments: string[];
-    zhApplication: string;
-    enApplication: string;
-    followUpQuestions: string[];
-  }>('/api/knowledge/transform-experience', params);
-}
-
-export async function generateReviewExercise(params: {
-  knowledgeItemId: string;
-  mode: ReviewMode;
-}) {
-  return authFetch<{ exercise: ReviewExercise }>(
-    '/api/review/generate-exercise',
-    params
-  );
-}
-
-export async function evaluateReviewResponse(params: {
-  knowledgeItemId: string;
-  mode: ReviewMode;
-  exercise: ReviewExercise;
-  userResponse: string;
-}) {
-  return authFetch<{
-    isCorrect: boolean;
-    suggestedRating: SrsRating;
-    feedback: string;
-    improvedExample?: string;
-  }>('/api/review/evaluate-response', params);
-}
-
-export async function sendCoachChatMessage(params: {
+export async function importCoachTurn(params: {
   conversationId?: string;
   coachRole: CoachRole;
   language: Language;
   contextType: 'global' | 'essay' | 'knowledge' | 'review' | 'style';
   contextId?: string;
-  contextSnapshot?: string;
-  message: string;
+  userMessage: string;
+  assistantReply: string;
 }) {
   return authFetch<{
     conversationId: string;
-    reply: string;
-  }>('/api/coach/chat', params);
-}
-
-export async function compareEarlyAndRecentEssays(params: {
-  language: Language;
-  earlyEssayId: string;
-  recentEssayId: string;
-}) {
-  return authFetch<{
-    summary: string;
-    concreteImprovements: string[];
-    preservedStrengths: string[];
-    remainingFocus: string[];
-  }>('/api/analytics/compare-essays', params);
+  }>('/api/coach/import-turn', params);
 }

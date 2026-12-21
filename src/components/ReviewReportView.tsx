@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   GitCompare,
   Info,
-  Loader2,
   MessageSquareText,
   Sparkles,
   X,
@@ -20,12 +19,15 @@ import type {
   ReviewSchedule,
 } from '../types';
 import { computeEssayDiff } from '../services/textMetrics';
-import { extractKnowledgeFromReview } from '../services/apiClient';
+import { importPastedExtraction } from '../services/apiClient';
+import { buildKnowledgeExtractionPrompt } from '../services/promptBuilders';
+import { extractJsonFromPaste } from '../services/promptPasteUtils';
 import {
   acceptOrMergeProposal,
   createKnowledgeItemWithSchedule,
   dismissProposal,
 } from '../services/firestoreService';
+import { PromptCopyPasteBox } from './PromptCopyPasteBox';
 
 interface ReviewReportViewProps {
   ownerId: string;
@@ -52,6 +54,7 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
 }) => {
   const [severityFilter, setSeverityFilter] = useState<'all' | 'must_fix' | 'optional_polish'>('all');
   const [showDiff, setShowDiff] = useState(true);
+  const [showExtractBox, setShowExtractBox] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [savedHighlightIdx, setSavedHighlightIdx] = useState<number[]>([]);
@@ -63,6 +66,16 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
   const reviewProposals = useMemo(
     () => proposals.filter((p) => p.reviewId === review.id),
     [proposals, review.id]
+  );
+
+  const extractionPrompt = useMemo(
+    () =>
+      buildKnowledgeExtractionPrompt({
+        essay,
+        review,
+        existingItems: knowledgeItems,
+      }),
+    [essay, review, knowledgeItems]
   );
 
   const filteredRevisions = useMemo(() => {
@@ -87,15 +100,21 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
     [originalText, review.stylePreservingRevision, review.language]
   );
 
-  const handleTriggerExtraction = async () => {
+  const handleImportExtraction = async (pastedText: string) => {
     setExtracting(true);
     setExtractError(null);
     try {
-      await extractKnowledgeFromReview(review.id);
+      const parsed = extractJsonFromPaste(pastedText);
+      await importPastedExtraction({
+        reviewId: review.id,
+        rawExtraction: parsed,
+      });
+      setShowExtractBox(false);
     } catch (err) {
       setExtractError(
-        err instanceof Error ? err.message : '學習內容萃取失敗，請稍後重試。'
+        err instanceof Error ? err.message : '學習內容解析失敗，請確認 JSON 格式。'
       );
+      throw err;
     } finally {
       setExtracting(false);
     }
@@ -225,12 +244,10 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
           </span>
         </div>
 
-        {/* Overall Diagnosis Text */}
         <p className="text-sm text-[#27272A] leading-relaxed whitespace-pre-line">
           {review.overallDiagnosis}
         </p>
 
-        {/* Six Dimensions Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {review.dimensionScores.map((dim) => (
             <div
@@ -300,7 +317,7 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
         </div>
       </section>
 
-      {/* C & F. Sentence-by-Sentence Revisions (Must-Fix vs Optional-Polish) */}
+      {/* C & F. Sentence-by-Sentence Revisions */}
       <section className="editorial-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -391,7 +408,7 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
         )}
       </section>
 
-      {/* D & E. Highlights to Keep + Concrete Actionable Suggestions */}
+      {/* D & E. Highlights + Suggestions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="editorial-card p-6 space-y-3">
           <span className="text-xs font-semibold uppercase tracking-wider text-emerald-800">
@@ -480,11 +497,7 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
               onClick={handleApplyRevision}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
             >
-              {applyingRevision ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              )}
+              <CheckCircle2 className="w-3.5 h-3.5" />
               <span>套用至編輯器繼續微調</span>
             </button>
           </div>
@@ -527,35 +540,41 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
         )}
       </section>
 
-      {/* Module 7: Post-Review AI Knowledge Extraction Queue */}
+      {/* Module 7: Post-Review Knowledge Extraction via Prompt Copy & Paste */}
       <section className="editorial-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-[#1E3A5F]">
-              批改後學習內容萃取與去重審核
+              批改後學習內容萃取與去重審核（免金鑰提示詞模式）
             </span>
             <p className="text-xs text-[#71717A] mt-0.5">
-              AI 會比對你現有的知識庫、去除重複項目，只精選真正值得長期複習的錯誤、技巧與素材，由你確認後才入庫。
+              提示詞已自動附帶你現有的知識庫清單，讓 AI 比對去重、精選真正值得長期複習的項目。
             </p>
           </div>
           <button
             type="button"
-            disabled={extracting}
-            onClick={handleTriggerExtraction}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium disabled:opacity-60 cursor-pointer shrink-0"
+            onClick={() => setShowExtractBox((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium cursor-pointer shrink-0"
           >
-            {extracting ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {reviewProposals.length > 0 ? '重新檢查可萃取知識' : '萃取本篇核心學習項目'}
-            </span>
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{showExtractBox ? '收合萃取提示詞' : '產生學習內容萃取提示詞'}</span>
           </button>
         </div>
 
-        {extractError && (
+        {showExtractBox && (
+          <PromptCopyPasteBox
+            title="知識萃取與去重提示詞"
+            subtitle="複製下方提示詞給你的 AI，再將回傳的 JSON 貼上以產生待審核知識卡片。"
+            promptText={extractionPrompt}
+            submitLabel="解析並匯入待審核項目"
+            busy={extracting}
+            error={extractError}
+            onSubmitPaste={handleImportExtraction}
+            onCancel={() => setShowExtractBox(false)}
+          />
+        )}
+
+        {extractError && !showExtractBox && (
           <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{extractError}</span>

@@ -3,7 +3,6 @@ import {
   BarChart3,
   Feather,
   GitCompare,
-  Loader2,
   Sparkles,
   TrendingDown,
   TrendingUp,
@@ -17,7 +16,9 @@ import type {
   WritingProfile,
 } from '../types';
 import { EditorialLineChart, EditorialRadarChart } from './SvgCharts';
-import { compareEarlyAndRecentEssays } from '../services/apiClient';
+import { buildEssayComparisonPrompt } from '../services/promptBuilders';
+import { extractJsonFromPaste } from '../services/promptPasteUtils';
+import { PromptCopyPasteBox } from './PromptCopyPasteBox';
 
 interface AnalyticsViewProps {
   language: Language;
@@ -72,7 +73,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     [reviewRecords, language]
   );
 
-  const [comparing, setComparing] = useState(false);
+  const [showCompareBox, setShowCompareBox] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [compareResult, setCompareResult] = useState<{
     summary: string;
@@ -81,7 +82,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     remainingFocus: string[];
   } | null>(null);
 
-  // Real score history points
   const scorePoints = useMemo(
     () =>
       langReviews.map((r, idx) => ({
@@ -92,7 +92,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     [langReviews]
   );
 
-  // Baseline vs Latest 6-dimension ability radar
   const dimensionComparisonAxes = useMemo(() => {
     if (langReviews.length === 0) return [];
     const first = langReviews[0];
@@ -107,7 +106,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     });
   }, [langReviews]);
 
-  // Error tag frequency: early half vs recent half
   const errorImprovementRows = useMemo(() => {
     if (langReviews.length < 2) return [];
     const mid = Math.ceil(langReviews.length / 2);
@@ -148,27 +146,40 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       ? reviewedEssays[reviewedEssays.length - 1]
       : null;
 
-  const handleRunComparison = async () => {
-    if (!earlyEssay || !recentEssay) return;
-    setComparing(true);
+  const comparisonPromptText = useMemo(() => {
+    if (!earlyEssay || !recentEssay) return '';
+    return buildEssayComparisonPrompt({
+      language,
+      earlyEssay,
+      recentEssay,
+    });
+  }, [language, earlyEssay, recentEssay]);
+
+  const handleApplyComparePaste = (pastedText: string) => {
     setCompareError(null);
     try {
-      const res = await compareEarlyAndRecentEssays({
-        language,
-        earlyEssayId: earlyEssay.id,
-        recentEssayId: recentEssay.id,
+      const raw = extractJsonFromPaste(pastedText) as Record<string, unknown>;
+      setCompareResult({
+        summary: String(raw.summary || ''),
+        concreteImprovements: Array.isArray(raw.concreteImprovements)
+          ? raw.concreteImprovements.map(String)
+          : [],
+        preservedStrengths: Array.isArray(raw.preservedStrengths)
+          ? raw.preservedStrengths.map(String)
+          : [],
+        remainingFocus: Array.isArray(raw.remainingFocus)
+          ? raw.remainingFocus.map(String)
+          : [],
       });
-      setCompareResult(res);
+      setShowCompareBox(false);
     } catch (err) {
       setCompareError(
-        err instanceof Error ? err.message : '比較分析失敗，請稍後重試。'
+        err instanceof Error ? err.message : '比較結果 JSON 解析失敗。'
       );
-    } finally {
-      setComparing(false);
+      throw err;
     }
   };
 
-  // Honest Empty State (0 essays reviewed)
   if (langReviews.length === 0) {
     return (
       <div className="editorial-card p-8 sm:p-12 text-center space-y-4">
@@ -187,7 +198,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium cursor-pointer"
         >
           <Feather className="w-4 h-4" />
-          <span>開始撰寫{language === 'zh' ? '國文' : '英文'}作文</span>
+          <span>開始撰寫或上傳{language === 'zh' ? '國文' : '英文'}作文</span>
         </button>
       </div>
     );
@@ -219,7 +230,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </p>
       </div>
 
-      {/* Top KPI Row */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="editorial-card p-4">
           <div className="text-xs text-[#71717A] mb-1">累計寫作量</div>
@@ -272,7 +282,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
       </section>
 
-      {/* Score Trend + Six Dimension Radar */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <section className="lg:col-span-3 editorial-card p-6 space-y-3">
           <h3 className="text-sm font-bold text-[#18181B]">歷次作文分數趨勢</h3>
@@ -295,7 +304,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </section>
       </div>
 
-      {/* Common Error Improvement */}
       <section className="editorial-card p-6 space-y-3">
         <h3 className="text-sm font-bold text-[#18181B]">
           常見錯誤改善情形（前期 vs 近期出現率）
@@ -332,7 +340,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         )}
       </section>
 
-      {/* Early vs Recent Real Essay Comparison */}
       <section className="editorial-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -347,19 +354,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           {earlyEssay && recentEssay && (
             <button
               type="button"
-              disabled={comparing}
-              onClick={handleRunComparison}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium cursor-pointer disabled:opacity-60 shrink-0"
+              onClick={() => setShowCompareBox((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium cursor-pointer shrink-0"
             >
-              {comparing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>產生 AI 實質進步對照報告</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>產生 AI 實質進步比較提示詞</span>
             </button>
           )}
         </div>
+
+        {showCompareBox && earlyEssay && recentEssay && (
+          <PromptCopyPasteBox
+            title="早期 vs 近期文章比較提示詞"
+            promptText={comparisonPromptText}
+            submitLabel="匯入進步對照報告"
+            error={compareError}
+            onSubmitPaste={handleApplyComparePaste}
+            onCancel={() => setShowCompareBox(false)}
+          />
+        )}
 
         {earlyEssay && recentEssay ? (
           <div className="space-y-4">
@@ -388,12 +401,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </div>
               ))}
             </div>
-
-            {compareError && (
-              <p className="text-xs text-red-700 bg-red-50 p-3 rounded border border-red-200">
-                {compareError}
-              </p>
-            )}
 
             {compareResult && (
               <div className="p-5 rounded-xl bg-white border border-[#1E3A5F]/30 space-y-3 text-xs sm:text-sm">
@@ -436,7 +443,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         )}
       </section>
 
-      {/* Personal Style Evolution Summary */}
       {writingProfile && writingProfile.evolutionHistory.length > 0 && (
         <section className="editorial-card p-6 space-y-3">
           <h3 className="text-sm font-bold text-[#18181B]">個人風格演進節點</h3>

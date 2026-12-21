@@ -269,7 +269,7 @@ Return this exact JSON schema:
   });
 }
 
-function normalizeReviewOutput({
+export function normalizeReviewOutput({
   raw,
   language,
   essay,

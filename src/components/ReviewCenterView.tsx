@@ -1,15 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
   Clock,
   Eye,
-  Loader2,
   Play,
   Repeat,
-  RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import type {
   KnowledgeItem,
@@ -22,10 +18,12 @@ import type {
 } from '../types';
 import { isDueForReview } from '../services/srsEngine';
 import {
-  evaluateReviewResponse,
-  generateReviewExercise,
-} from '../services/apiClient';
+  buildEvaluateReviewResponsePrompt,
+  buildReviewExercisePrompt,
+} from '../services/promptBuilders';
+import { extractJsonFromPaste } from '../services/promptPasteUtils';
 import { recordReviewCompletion } from '../services/firestoreService';
+import { PromptCopyPasteBox } from './PromptCopyPasteBox';
 
 interface ReviewCenterViewProps {
   ownerId: string | null;
@@ -48,7 +46,7 @@ const REVIEW_CATEGORIES: { id: ReviewCategory; label: string }[] = [
 const REVIEW_MODES: { id: ReviewMode; label: string; desc: string }[] = [
   { id: 'flashcard', label: 'A. 記憶卡片', desc: '先主動回想，再查看答案與應用' },
   { id: 'quiz', label: 'B. 快速測驗', desc: '選擇題、填空或文法精準判斷' },
-  { id: 'active_writing', label: 'C. 主動寫作', desc: '親自寫出句子或段落並接受 AI 檢核' },
+  { id: 'active_writing', label: 'C. 主動寫作', desc: '親自寫出句子或段落並取得回饋' },
   { id: 'error_detection', label: 'D. 錯誤辨識', desc: '找出問題句子並寫出正確修正' },
   { id: 'contextual_application', label: 'E. 情境應用', desc: '在全新微題目中活用既有技巧或素材' },
 ];
@@ -65,14 +63,12 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
   const [activeScheduleId, setActiveScheduleId] = useState<string | null>(null);
   const [activeMode, setActiveMode] = useState<ReviewMode>('flashcard');
 
-  // Session runner state
   const [revealed, setRevealed] = useState(false);
   const [exercise, setExercise] = useState<ReviewExercise | null>(null);
-  const [loadingExercise, setLoadingExercise] = useState(false);
   const [exerciseError, setExerciseError] = useState<string | null>(null);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [userResponse, setUserResponse] = useState('');
-  const [evaluating, setEvaluating] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [evalResult, setEvalResult] = useState<{
     isCorrect: boolean;
     suggestedRating: SrsRating;
@@ -134,7 +130,24 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
     ? itemMap.get(activeSchedule.knowledgeItemId) || null
     : null;
 
+  const exercisePromptText = useMemo(() => {
+    if (!activeItem || activeMode === 'flashcard') return '';
+    return buildReviewExercisePrompt({ item: activeItem, mode: activeMode });
+  }, [activeItem, activeMode]);
+
+  const evaluatePromptText = useMemo(() => {
+    if (!activeItem || !exercise || !userResponse.trim()) return '';
+    return buildEvaluateReviewResponsePrompt({
+      item: activeItem,
+      mode: activeMode,
+      exercise,
+      userResponse: userResponse.trim(),
+    });
+  }, [activeItem, activeMode, exercise, userResponse]);
+
   const startReviewFor = async (sched: ReviewSchedule, mode?: ReviewMode) => {
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
     const chosenMode = mode || sched.recommendedMode || 'flashcard';
     setActiveScheduleId(sched.id);
     setActiveMode(chosenMode);
@@ -144,48 +157,50 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
     setSelectedOption(null);
     setUserResponse('');
     setEvalResult(null);
+    setEvalError(null);
     setSessionNotice(null);
     setStartedAt(Date.now());
-
-    if (chosenMode !== 'flashcard') {
-      await loadExerciseFor(sched.knowledgeItemId, chosenMode);
-    }
   };
 
-  const loadExerciseFor = async (knowledgeItemId: string, mode: ReviewMode) => {
-    if (mode === 'flashcard') {
-      setExercise(null);
-      return;
-    }
-    const uid = ownerId || (await onRequireAuth());
-    if (!uid) return;
-    setLoadingExercise(true);
+  const handleModeSwitch = (mode: ReviewMode) => {
+    setActiveMode(mode);
+    setRevealed(false);
+    setExercise(null);
     setExerciseError(null);
     setSelectedOption(null);
     setUserResponse('');
     setEvalResult(null);
-    try {
-      const res = await generateReviewExercise({ knowledgeItemId, mode });
-      setExercise(res.exercise);
-    } catch (err) {
-      setExerciseError(
-        err instanceof Error
-          ? err.message
-          : '無法產生本模式的練習題（請確認後端 AI 服務已就緒，或先切換記憶卡片模式）。'
-      );
-    } finally {
-      setLoadingExercise(false);
-    }
+    setEvalError(null);
   };
 
-  const handleModeSwitch = async (mode: ReviewMode) => {
-    if (!activeSchedule) return;
-    setActiveMode(mode);
-    setRevealed(false);
-    setSelectedOption(null);
-    setUserResponse('');
-    setEvalResult(null);
-    await loadExerciseFor(activeSchedule.knowledgeItemId, mode);
+  const handleParseExercisePaste = (pastedText: string) => {
+    setExerciseError(null);
+    try {
+      const raw = extractJsonFromPaste(pastedText) as Record<string, unknown>;
+      const parsed: ReviewExercise = {
+        mode: activeMode,
+        instruction: String(raw.instruction || '請根據題目完成練習'),
+        question: String(raw.question || activeItem?.title || ''),
+        ...(Array.isArray(raw.options) && raw.options.length >= 2
+          ? {
+              options: raw.options.slice(0, 4).map(String),
+              correctOptionIndex: Math.max(
+                0,
+                Math.min(3, Number(raw.correctOptionIndex) || 0)
+              ),
+            }
+          : {}),
+        correctAnswer: raw.correctAnswer ? String(raw.correctAnswer) : undefined,
+        hint: raw.hint ? String(raw.hint) : undefined,
+        faultyText: raw.faultyText ? String(raw.faultyText) : undefined,
+        contextScenario: raw.contextScenario ? String(raw.contextScenario) : undefined,
+        targetConstraint: raw.targetConstraint ? String(raw.targetConstraint) : undefined,
+      };
+      setExercise(parsed);
+    } catch (err) {
+      setExerciseError(err instanceof Error ? err.message : '題目 JSON 解析失敗。');
+      throw err;
+    }
   };
 
   const handleCheckQuizOption = (idx: number) => {
@@ -205,24 +220,26 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
     });
   };
 
-  const handleSubmitWrittenAnswer = async () => {
-    if (!activeSchedule || !exercise || !userResponse.trim()) return;
-    setEvaluating(true);
-    setExerciseError(null);
+  const handleParseEvalPaste = (pastedText: string) => {
+    setEvalError(null);
     try {
-      const res = await evaluateReviewResponse({
-        knowledgeItemId: activeSchedule.knowledgeItemId,
-        mode: activeMode,
-        exercise,
-        userResponse: userResponse.trim(),
+      const raw = extractJsonFromPaste(pastedText) as Record<string, unknown>;
+      const validRatings = new Set(['again', 'hard', 'good', 'easy']);
+      const ratingStr = String(raw.suggestedRating || '');
+      const isCorrect = Boolean(raw.isCorrect);
+      setEvalResult({
+        isCorrect,
+        suggestedRating: validRatings.has(ratingStr)
+          ? (ratingStr as SrsRating)
+          : isCorrect
+          ? 'good'
+          : 'again',
+        feedback: String(raw.feedback || '已完成本次複習檢核。'),
+        improvedExample: raw.improvedExample ? String(raw.improvedExample) : undefined,
       });
-      setEvalResult(res);
     } catch (err) {
-      setExerciseError(
-        err instanceof Error ? err.message : 'AI 檢核失敗，請稍後重試。'
-      );
-    } finally {
-      setEvaluating(false);
+      setEvalError(err instanceof Error ? err.message : '批閱 JSON 解析失敗。');
+      throw err;
     }
   };
 
@@ -270,7 +287,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
           </span>
         </div>
 
-        {/* 5 Review Mode Switcher */}
         <div className="editorial-card p-2 flex flex-wrap gap-1">
           {REVIEW_MODES.map((m) => (
             <button
@@ -298,7 +314,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
             </span>
           </div>
 
-          {/* MODE A: FLASHCARD */}
           {activeMode === 'flashcard' && (
             <div className="space-y-5">
               <div className="p-6 rounded-xl bg-[#FAFAF8] border border-[#E5E4DF] space-y-3">
@@ -355,7 +370,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
                     )}
                   </div>
 
-                  {/* SRS Self Rating */}
                   <div className="space-y-2">
                     <p className="text-xs font-semibold text-[#52525B] text-center">
                       根據你剛才的回想表現評定（將動態調整下次複習天數）
@@ -385,29 +399,37 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
             </div>
           )}
 
-          {/* MODES B, C, D, E: AI-DRIVEN INTERACTIVE MODES */}
           {activeMode !== 'flashcard' && (
             <div className="space-y-4">
-              {loadingExercise && (
-                <div className="py-10 text-center space-y-2 text-sm text-[#52525B]">
-                  <Loader2 className="w-6 h-6 animate-spin mx-auto text-[#1E3A5F]" />
-                  <p>正在依據《{activeItem.title}》設計個人化練習題...</p>
-                </div>
-              )}
-
-              {exerciseError && (
-                <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{exerciseError}</span>
-                </div>
-              )}
-
-              {exercise && !loadingExercise && (
+              {!exercise ? (
+                <PromptCopyPasteBox
+                  title={`產生「${REVIEW_MODES.find((m) => m.id === activeMode)?.label}」練習題`}
+                  subtitle={`依據《${activeItem.title}》自動帶入知識內容。複製提示詞給 AI 後，貼回 JSON 即可作答。`}
+                  promptText={exercisePromptText}
+                  submitLabel="匯入練習題目"
+                  error={exerciseError}
+                  onSubmitPaste={handleParseExercisePaste}
+                />
+              ) : (
                 <div className="space-y-4">
                   <div className="p-4 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] space-y-2">
-                    <p className="text-xs font-semibold text-[#1E3A5F]">
-                      {exercise.instruction}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#1E3A5F]">
+                        {exercise.instruction}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExercise(null);
+                          setEvalResult(null);
+                          setUserResponse('');
+                          setSelectedOption(null);
+                        }}
+                        className="text-[11px] text-[#71717A] hover:underline cursor-pointer"
+                      >
+                        重新出題
+                      </button>
+                    </div>
                     <p className="text-sm font-medium text-[#18181B] whitespace-pre-line leading-relaxed">
                       {exercise.question}
                     </p>
@@ -428,7 +450,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
                     )}
                   </div>
 
-                  {/* Mode B: Multiple choice if options exist */}
                   {activeMode === 'quiz' && exercise.options && exercise.options.length > 0 ? (
                     <div className="space-y-2">
                       {exercise.options.map((opt, idx) => {
@@ -453,7 +474,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
                       })}
                     </div>
                   ) : (
-                    /* Modes C, D, E or open-ended Quiz */
                     <div className="space-y-3">
                       <textarea
                         rows={4}
@@ -466,19 +486,16 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
                         }
                         className="w-full p-3 text-sm border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F]"
                       />
-                      <button
-                        type="button"
-                        disabled={evaluating || !userResponse.trim()}
-                        onClick={handleSubmitWrittenAnswer}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
-                      >
-                        {evaluating ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5" />
-                        )}
-                        <span>{evaluating ? 'AI 批閱作答中...' : '提交作答並取得回饋'}</span>
-                      </button>
+                      {userResponse.trim().length > 0 && !evalResult && (
+                        <PromptCopyPasteBox
+                          title="產生 AI 批閱作答提示詞"
+                          subtitle="將你的作答交給 AI 檢核是否真正掌握此知識點。"
+                          promptText={evaluatePromptText}
+                          submitLabel="匯入批閱回饋"
+                          error={evalError}
+                          onSubmitPaste={handleParseEvalPaste}
+                        />
+                      )}
                     </div>
                   )}
 
@@ -585,7 +602,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
         </div>
       )}
 
-      {/* Top 4 SRS Dashboard Stats */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="editorial-card p-4">
           <div className="text-xs text-[#71717A] mb-1">今日待複習</div>
@@ -618,7 +634,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
         </div>
       </section>
 
-      {/* 6 Categories Breakdown */}
       <section className="editorial-card p-5 space-y-3">
         <h3 className="text-sm font-bold text-[#18181B]">六大複習分類待複習分布</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -639,9 +654,7 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
               >
                 <div>
                   <div className="text-xs font-bold text-[#18181B]">{cat.label}</div>
-                  <div className="text-[11px] text-[#71717A] mt-0.5">
-                    共 {total} 項
-                  </div>
+                  <div className="text-[11px] text-[#71717A] mt-0.5">共 {total} 項</div>
                 </div>
                 <span
                   className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
@@ -658,7 +671,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
         </div>
       </section>
 
-      {/* Review Queue List */}
       <section className="editorial-card p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-[#18181B]">
@@ -682,7 +694,7 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
               目前尚無排入複習的知識項目
             </p>
             <p className="text-xs text-[#71717A] max-w-md mx-auto">
-              在「知識與素材庫」新增項目，或完成作文批改後接受 AI 萃取的錯題與技巧，系統即會自動建立間隔複習排程。
+              在「知識與素材庫」新增項目，或完成作文批改後匯入萃取的錯題與技巧，系統即會自動建立間隔複習排程。
             </p>
             <button
               type="button"
@@ -752,7 +764,6 @@ export const ReviewCenterView: React.FC<ReviewCenterViewProps> = ({
         )}
       </section>
 
-      {/* Recent Review Completion History */}
       {reviewRecords.length > 0 && (
         <section className="editorial-card p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-[#18181B]">
