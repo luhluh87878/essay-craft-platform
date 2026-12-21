@@ -350,13 +350,36 @@ export function usePlaylistSpeechReader() {
   voiceURIRef.current = selectedVoiceURI;
   langRef.current = language;
 
+  const SILENT_WAV =
+    'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  const getOrCreateAudio = useCallback(() => {
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+    }
+    return audioRef.current;
+  }, []);
+
+  const unlockAudio = useCallback(() => {
+    try {
+      const audio = getOrCreateAudio();
+      audio.onended = null;
+      audio.onerror = null;
+      audio.src = SILENT_WAV;
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }, [getOrCreateAudio]);
+
   const stopCloudAudio = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
       audioRef.current.pause();
-      audioRef.current.src = '';
-      audioRef.current = null;
     }
   }, []);
 
@@ -445,15 +468,17 @@ export function usePlaylistSpeechReader() {
         setChunkIndex(cIdx + 1);
         setCurrentChunkText(allChunks[cIdx]);
 
-        stopCloudAudio();
+        const audio = getOrCreateAudio();
+        audio.onended = null;
+        audio.onerror = null;
+
         const ttsLang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
         const url = `/api/tts?lang=${encodeURIComponent(ttsLang)}&q=${encodeURIComponent(
           allChunks[cIdx].slice(0, 195)
         )}`;
-        const audio = new Audio(url);
-        audio.playbackRate = rateRef.current;
-        audioRef.current = audio;
 
+        audio.src = url;
+        audio.playbackRate = rateRef.current;
         audio.onended = () => {
           if (!cancelledRef.current) {
             playCloudChunk(cIdx + 1);
@@ -467,7 +492,7 @@ export function usePlaylistSpeechReader() {
         audio.play().catch(() => {
           if (cancelledRef.current) return;
           setStatus('paused');
-          setErrorMessage('請點擊「繼續」以啟動雲端語音播放。');
+          setErrorMessage('瀏覽器阻擋自動播放，請點擊「繼續」按鈕開始發聲。');
         });
       };
 
@@ -545,13 +570,14 @@ export function usePlaylistSpeechReader() {
 
       speakChunk(startChunkIdx, 0);
     },
-    [supported, stopCloudAudio]
+    [supported, getOrCreateAudio]
   );
 
   const startPlaylist = useCallback(
     (targetLang: Language, newTracks: PlaylistTrack[], startIdx = 0) => {
       if (newTracks.length === 0) return;
       stopCloudAudio();
+      unlockAudio();
       useCloudAudioRef.current = false;
       if (supported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
@@ -568,13 +594,14 @@ export function usePlaylistSpeechReader() {
       setErrorMessage(null);
       playTrackAt(startIdx, 0);
     },
-    [supported, playTrackAt, refreshVoices, stopCloudAudio]
+    [supported, playTrackAt, refreshVoices, stopCloudAudio, unlockAudio]
   );
 
   const jumpToTrack = useCallback(
     (idx: number) => {
       if (tracksRef.current.length === 0) return;
       stopCloudAudio();
+      unlockAudio();
       if (supported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
       }
@@ -583,7 +610,7 @@ export function usePlaylistSpeechReader() {
       setErrorMessage(null);
       playTrackAt(idx, 0);
     },
-    [supported, playTrackAt, stopCloudAudio]
+    [supported, playTrackAt, stopCloudAudio, unlockAudio]
   );
 
   const nextTrack = useCallback(() => {
