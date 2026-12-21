@@ -104,6 +104,8 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
   // Copy-paste AI Experience Transformer
   const [showTransformBox, setShowTransformBox] = useState(false);
   const [transformError, setTransformError] = useState<string | null>(null);
+  const [transformApplied, setTransformApplied] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [followUpQs, setFollowUpQs] = useState<string[]>([]);
 
   // Proposal actions
@@ -164,6 +166,8 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
     setFEnApp('');
     setFollowUpQs([]);
     setTransformError(null);
+    setTransformApplied(false);
+    setSaveError(null);
     setShowTransformBox(false);
     setShowEditor(true);
   };
@@ -182,6 +186,8 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
     setFEnApp(item.enApplication || '');
     setFollowUpQs([]);
     setTransformError(null);
+    setTransformApplied(false);
+    setSaveError(null);
     setShowTransformBox(false);
     setShowEditor(true);
   };
@@ -203,6 +209,7 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
       if (Array.isArray(res.followUpQuestions)) {
         setFollowUpQs(res.followUpQuestions.map(String));
       }
+      setTransformApplied(true);
       setShowTransformBox(false);
     } catch (err) {
       setTransformError(
@@ -214,8 +221,13 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
 
   const handleSaveMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
     const uid = ownerId || (await onRequireAuth());
-    if (!uid || !fTitle.trim() || !fContent.trim()) return;
+    if (!uid) return;
+    if (!fTitle.trim() || !fContent.trim()) {
+      setSaveError('請填寫「素材名稱」與「素材內容」。');
+      return;
+    }
     setSaving(true);
     try {
       const tags = fTags
@@ -260,6 +272,10 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
         });
       }
       setShowEditor(false);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : '儲存素材失敗，請檢查連線或欄位長度。'
+      );
     } finally {
       setSaving(false);
     }
@@ -784,6 +800,18 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
                   />
                 </div>
               </div>
+
+              {transformApplied && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                  已成功套用 AI 素材轉化結果至下方欄位！請確認後點擊「{editingId ? '儲存更新' : '存入素材庫並加入複習'}」即可保存。
+                </div>
+              )}
+
+              {saveError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                  {saveError}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E4DF]">
                 <button

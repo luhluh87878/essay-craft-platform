@@ -43,8 +43,7 @@ export const PromptCopyPasteBox: React.FC<PromptCopyPasteBoxProps> = ({
     }
   };
 
-  const handlePasteSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePasteSubmit = async () => {
     setLocalError(null);
     if (!pasted.trim()) {
       setLocalError('請先貼上 AI 的回覆內容。');
@@ -119,7 +118,7 @@ export const PromptCopyPasteBox: React.FC<PromptCopyPasteBoxProps> = ({
       </div>
 
       {/* Step 2: Paste Result */}
-      <form onSubmit={handlePasteSubmit} className="space-y-2">
+      <div className="space-y-2">
         <label className="block text-xs font-semibold text-[#18181B]">
           步驟 2：將 AI 回傳的結果貼回下方
         </label>
@@ -138,15 +137,16 @@ export const PromptCopyPasteBox: React.FC<PromptCopyPasteBoxProps> = ({
         )}
         <div className="flex justify-end">
           <button
-            type="submit"
+            type="button"
             disabled={busy || !pasted.trim()}
+            onClick={handlePasteSubmit}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
           >
             <ClipboardPaste className="w-3.5 h-3.5" />
             <span>{busy ? '處理中...' : submitLabel}</span>
           </button>
         </div>
-      </form>
+      </div>
     </div>
   );
 };
