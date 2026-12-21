@@ -29,6 +29,11 @@ import { KnowledgeVaultView } from './components/KnowledgeVaultView';
 import { ReviewCenterView } from './components/ReviewCenterView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AiCoachDrawer } from './components/AiCoachDrawer';
+import { ContinuousPlayerBar } from './components/ContinuousPlayerBar';
+import {
+  buildEssayPlaylist,
+  usePlaylistSpeechReader,
+} from './services/ttsService';
 import {
   createEssayFromPrompt,
   ensureUserProfile,
@@ -273,6 +278,23 @@ export function App() {
       ? 'style'
       : 'global';
 
+  const playlistReader = usePlaylistSpeechReader();
+
+  const zhPlaylistCount = useMemo(
+    () => buildEssayPlaylist('zh', essays, reviews).length,
+    [essays, reviews]
+  );
+  const enPlaylistCount = useMemo(
+    () => buildEssayPlaylist('en', essays, reviews).length,
+    [essays, reviews]
+  );
+
+  const handleStartLoopPlayback = (targetLang: Language) => {
+    const tracks = buildEssayPlaylist(targetLang, essays, reviews);
+    if (tracks.length === 0) return;
+    playlistReader.startPlaylist(targetLang, tracks, 0);
+  };
+
   // Keep learningProgressList referenced so live sync stays active for future widgets
   void learningProgressList;
 
@@ -348,6 +370,9 @@ export function App() {
           knowledgeItems={knowledgeItems}
           reviewSchedules={reviewSchedules}
           reviewRecords={reviewRecords}
+          zhPlaylistCount={zhPlaylistCount}
+          enPlaylistCount={enPlaylistCount}
+          onStartLoopPlayback={handleStartLoopPlayback}
           onStartDiagnostic={handleStartDiagnostic}
           onOpenEssay={handleOpenEssay}
           onGoToSection={(sec) => setActiveSection(sec)}
@@ -371,6 +396,9 @@ export function App() {
           reviewSchedules={reviewSchedules}
           selectedEssayId={selectedEssayId}
           onSelectEssayId={setSelectedEssayId}
+          zhPlaylistCount={zhPlaylistCount}
+          enPlaylistCount={enPlaylistCount}
+          onStartLoopPlayback={handleStartLoopPlayback}
           onRequireAuth={handleSignIn}
           onReviewImported={(review, updatedProfile) => {
             setReviews((prev) =>
@@ -443,6 +471,28 @@ export function App() {
         recentReviews={reviews}
         conversations={coachConversations}
         onRequireAuth={handleSignIn}
+      />
+
+      <ContinuousPlayerBar
+        status={playlistReader.status}
+        language={playlistReader.language}
+        tracks={playlistReader.tracks}
+        trackIndex={playlistReader.trackIndex}
+        currentTrack={playlistReader.currentTrack}
+        chunkIndex={playlistReader.chunkIndex}
+        totalChunks={playlistReader.totalChunks}
+        currentChunkText={playlistReader.currentChunkText}
+        rate={playlistReader.rate}
+        onChangeRate={playlistReader.setRate}
+        voices={playlistReader.voices}
+        selectedVoiceURI={playlistReader.selectedVoiceURI}
+        onChangeVoice={playlistReader.setSelectedVoiceURI}
+        onPause={playlistReader.pause}
+        onResume={playlistReader.resume}
+        onStop={playlistReader.stop}
+        onNext={playlistReader.nextTrack}
+        onPrev={playlistReader.prevTrack}
+        onJumpToTrack={playlistReader.jumpToTrack}
       />
     </Layout>
   );

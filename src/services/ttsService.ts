@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Language } from '../types';
+import type { Essay, EssayReview, Language } from '../types';
 
 export interface VoiceOption {
   voiceURI: string;
@@ -250,6 +250,281 @@ export function useSpeechReader(language: Language) {
     totalChunks,
     currentChunkText,
     speak,
+    pause,
+    resume,
+    stop,
+  };
+}
+
+export interface PlaylistTrack {
+  id: string;
+  title: string;
+  subtitle: string;
+  text: string;
+}
+
+export function buildEssayPlaylist(
+  language: Language,
+  essays: Essay[],
+  reviews: EssayReview[]
+): PlaylistTrack[] {
+  const langEssays = essays
+    .filter((e) => e.language === language)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  const tracks: PlaylistTrack[] = [];
+
+  for (const essay of langEssays) {
+    const mainText = (essay.fullText || '').trim();
+    if (mainText.length > 0) {
+      tracks.push({
+        id: `${essay.id}_main`,
+        title: essay.title,
+        subtitle:
+          essay.status === 'revised'
+            ? '個人修改版'
+            : essay.status === 'reviewed'
+            ? '已批改原稿'
+            : '最新草稿',
+        text: mainText,
+      });
+    }
+
+    const essayRevs = reviews
+      .filter((r) => r.essayId === essay.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const latestRev = essayRevs[0];
+    const revText = (latestRev?.stylePreservingRevision || '').trim();
+    if (revText.length > 0 && revText !== mainText) {
+      tracks.push({
+        id: `${essay.id}_ai_rev`,
+        title: essay.title,
+        subtitle: 'AI 批改後修改版',
+        text: revText,
+      });
+    }
+  }
+
+  return tracks;
+}
+
+export function usePlaylistSpeechReader() {
+  const supported =
+    typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  const [language, setLanguage] = useState<Language>('zh');
+  const [tracks, setTracks] = useState<PlaylistTrack[]>([]);
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
+  const [rate, setRate] = useState<number>(1.0);
+  const [status, setStatus] = useState<'idle' | 'playing' | 'paused'>('idle');
+  const [trackIndex, setTrackIndex] = useState<number>(0);
+  const [chunkIndex, setChunkIndex] = useState<number>(0);
+  const [totalChunks, setTotalChunks] = useState<number>(0);
+  const [currentChunkText, setCurrentChunkText] = useState<string>('');
+
+  const tracksRef = useRef<PlaylistTrack[]>([]);
+  const trackIdxRef = useRef<number>(0);
+  const chunksRef = useRef<string[]>([]);
+  const cancelledRef = useRef<boolean>(false);
+  const rateRef = useRef<number>(rate);
+  const voiceURIRef = useRef<string>(selectedVoiceURI);
+  const langRef = useRef<Language>(language);
+
+  rateRef.current = rate;
+  voiceURIRef.current = selectedVoiceURI;
+  langRef.current = language;
+
+  const refreshVoices = useCallback((targetLang: Language) => {
+    const ranked = getRankedVoices(targetLang);
+    setVoices(ranked.voices);
+    if (
+      ranked.voices.length > 0 &&
+      !ranked.voices.some((v) => v.voiceURI === voiceURIRef.current)
+    ) {
+      setSelectedVoiceURI(ranked.voices[0].voiceURI);
+      voiceURIRef.current = ranked.voices[0].voiceURI;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!supported) return;
+    refreshVoices(language);
+    const handler = () => refreshVoices(langRef.current);
+    window.speechSynthesis.addEventListener('voiceschanged', handler);
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', handler);
+    };
+  }, [supported, language, refreshVoices]);
+
+  const stop = useCallback(() => {
+    if (!supported) return;
+    cancelledRef.current = true;
+    window.speechSynthesis.cancel();
+    tracksRef.current = [];
+    chunksRef.current = [];
+    setTracks([]);
+    setStatus('idle');
+    setTrackIndex(0);
+    setChunkIndex(0);
+    setTotalChunks(0);
+    setCurrentChunkText('');
+  }, [supported]);
+
+  useEffect(() => {
+    return () => {
+      if (supported) {
+        cancelledRef.current = true;
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [supported]);
+
+  const playTrackAt = useCallback(
+    (tIdx: number, startChunkIdx = 0) => {
+      if (!supported || cancelledRef.current) return;
+      const list = tracksRef.current;
+      if (list.length === 0) return;
+
+      const safeTrackIdx = ((tIdx % list.length) + list.length) % list.length;
+      const track = list[safeTrackIdx];
+      trackIdxRef.current = safeTrackIdx;
+      setTrackIndex(safeTrackIdx);
+
+      const header =
+        langRef.current === 'zh'
+          ? `${track.title}，${track.subtitle}。`
+          : `${track.title}.`;
+      const bodyChunks = splitTextForSpeech(track.text, langRef.current);
+      const allChunks = [header, ...bodyChunks];
+      chunksRef.current = allChunks;
+      setTotalChunks(allChunks.length);
+
+      const speakChunk = (cIdx: number) => {
+        if (cancelledRef.current) return;
+        if (cIdx >= allChunks.length) {
+          // Infinite loop: advance to next track modulo length
+          window.setTimeout(() => {
+            if (!cancelledRef.current) {
+              playTrackAt(safeTrackIdx + 1, 0);
+            }
+          }, 350);
+          return;
+        }
+
+        setChunkIndex(cIdx + 1);
+        setCurrentChunkText(allChunks[cIdx]);
+
+        const utterance = new SpeechSynthesisUtterance(allChunks[cIdx]);
+        const { rawVoices } = getRankedVoices(langRef.current);
+        const chosen =
+          rawVoices.find((v) => v.voiceURI === voiceURIRef.current) ||
+          rawVoices[0];
+
+        if (chosen) {
+          utterance.voice = chosen;
+          utterance.lang = chosen.lang;
+        } else {
+          utterance.lang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
+        }
+        utterance.rate = rateRef.current;
+        utterance.pitch = 1.0;
+
+        utterance.onend = () => {
+          if (!cancelledRef.current) {
+            speakChunk(cIdx + 1);
+          }
+        };
+        utterance.onerror = () => {
+          if (!cancelledRef.current) {
+            setStatus('idle');
+          }
+        };
+
+        window.speechSynthesis.speak(utterance);
+      };
+
+      speakChunk(startChunkIdx);
+    },
+    [supported]
+  );
+
+  const startPlaylist = useCallback(
+    (targetLang: Language, newTracks: PlaylistTrack[], startIdx = 0) => {
+      if (!supported || newTracks.length === 0) return;
+      cancelledRef.current = true;
+      window.speechSynthesis.cancel();
+
+      langRef.current = targetLang;
+      setLanguage(targetLang);
+      refreshVoices(targetLang);
+
+      tracksRef.current = newTracks;
+      setTracks(newTracks);
+
+      window.setTimeout(() => {
+        cancelledRef.current = false;
+        setStatus('playing');
+        playTrackAt(startIdx, 0);
+      }, 60);
+    },
+    [supported, playTrackAt, refreshVoices]
+  );
+
+  const jumpToTrack = useCallback(
+    (idx: number) => {
+      if (!supported || tracksRef.current.length === 0) return;
+      cancelledRef.current = true;
+      window.speechSynthesis.cancel();
+      window.setTimeout(() => {
+        cancelledRef.current = false;
+        setStatus('playing');
+        playTrackAt(idx, 0);
+      }, 50);
+    },
+    [supported, playTrackAt]
+  );
+
+  const nextTrack = useCallback(() => {
+    jumpToTrack(trackIdxRef.current + 1);
+  }, [jumpToTrack]);
+
+  const prevTrack = useCallback(() => {
+    jumpToTrack(trackIdxRef.current - 1);
+  }, [jumpToTrack]);
+
+  const pause = useCallback(() => {
+    if (!supported || status !== 'playing') return;
+    window.speechSynthesis.pause();
+    setStatus('paused');
+  }, [supported, status]);
+
+  const resume = useCallback(() => {
+    if (!supported || status !== 'paused') return;
+    window.speechSynthesis.resume();
+    setStatus('playing');
+  }, [supported, status]);
+
+  return {
+    supported,
+    language,
+    tracks,
+    voices,
+    selectedVoiceURI,
+    setSelectedVoiceURI,
+    rate,
+    setRate,
+    status,
+    trackIndex,
+    currentTrack: tracks[trackIndex] || null,
+    chunkIndex,
+    totalChunks,
+    currentChunkText,
+    startPlaylist,
+    jumpToTrack,
+    nextTrack,
+    prevTrack,
     pause,
     resume,
     stop,

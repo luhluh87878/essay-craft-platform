@@ -11,6 +11,7 @@ import {
   GitCompare,
   History,
   Image as ImageIcon,
+  Infinity as InfinityIcon,
   Loader2,
   MessageSquareText,
   Pause,
@@ -87,6 +88,9 @@ interface PracticeCenterViewProps {
   reviewSchedules: ReviewSchedule[];
   selectedEssayId: string | null;
   onSelectEssayId: (id: string | null) => void;
+  zhPlaylistCount: number;
+  enPlaylistCount: number;
+  onStartLoopPlayback: (lang: Language) => void;
   onRequireAuth: () => Promise<string | null>;
   onReviewImported?: (review: EssayReview, updatedProfile: WritingProfile) => void;
   onOpenCoach: (role: CoachRole, contextSnapshot?: string, essayId?: string) => void;
@@ -117,6 +121,9 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   reviewSchedules,
   selectedEssayId,
   onSelectEssayId,
+  zhPlaylistCount,
+  enPlaylistCount,
+  onStartLoopPlayback,
   onRequireAuth,
   onReviewImported,
   onOpenCoach,
@@ -658,6 +665,38 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Infinite Continuous Playback Panel (Chinese & English Separated, Includes All Revised Versions) */}
+        <section className="editorial-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#18181B]">
+              作文無限連續朗讀（中英分開・納入所有修改後版本）
+            </h3>
+            <p className="text-xs text-[#71717A] mt-0.5">
+              自動依序朗讀該語科所有作文與批改修改後版本並無限循環，切換分頁也不會中斷。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={zhPlaylistCount === 0}
+              onClick={() => onStartLoopPlayback('zh')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 text-[#9A3412] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            >
+              <InfinityIcon className="w-3.5 h-3.5" />
+              <span>無限連續播放所有國文作文 ({zhPlaylistCount})</span>
+            </button>
+            <button
+              type="button"
+              disabled={enPlaylistCount === 0}
+              onClick={() => onStartLoopPlayback('en')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[#0F5156] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            >
+              <InfinityIcon className="w-3.5 h-3.5" />
+              <span>無限連續播放所有英文作文 ({enPlaylistCount})</span>
+            </button>
+          </div>
+        </section>
 
         {/* Existing Drafts / History */}
         {langEssays.length > 0 && (

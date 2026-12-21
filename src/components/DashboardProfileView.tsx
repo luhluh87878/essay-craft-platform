@@ -9,6 +9,7 @@ import {
   Compass,
   Feather,
   FolderKanban,
+  Infinity as InfinityIcon,
   Repeat,
   Settings2,
   Trash2,
@@ -41,6 +42,9 @@ interface DashboardProfileViewProps {
   knowledgeItems: KnowledgeItem[];
   reviewSchedules: ReviewSchedule[];
   reviewRecords: ReviewRecord[];
+  zhPlaylistCount: number;
+  enPlaylistCount: number;
+  onStartLoopPlayback: (lang: Language) => void;
   onStartDiagnostic: (prompt: EssayPrompt) => void;
   onOpenEssay: (essayId: string) => void;
   onGoToSection: (section: 'practice' | 'style' | 'knowledge' | 'review' | 'analytics') => void;
@@ -84,6 +88,9 @@ export const DashboardProfileView: React.FC<DashboardProfileViewProps> = ({
   knowledgeItems,
   reviewSchedules,
   reviewRecords,
+  zhPlaylistCount,
+  enPlaylistCount,
+  onStartLoopPlayback,
   onStartDiagnostic,
   onOpenEssay,
   onGoToSection,
@@ -185,6 +192,31 @@ export const DashboardProfileView: React.FC<DashboardProfileViewProps> = ({
               <span>詢問風格教練</span>
             </button>
           </div>
+        </div>
+
+        {/* Continuous Infinite Loop Playback Bar (Zh & En Separated) */}
+        <div className="mt-5 pt-4 border-t border-[#E5E4DF] flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-semibold text-[#52525B] mr-1">
+            作文語音複習（含修改後版本）：
+          </span>
+          <button
+            type="button"
+            disabled={zhPlaylistCount === 0}
+            onClick={() => onStartLoopPlayback('zh')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-orange-200 bg-orange-50/70 hover:bg-orange-100 text-[#9A3412] text-xs font-semibold disabled:opacity-40 cursor-pointer transition"
+          >
+            <InfinityIcon className="w-3.5 h-3.5" />
+            <span>無限連續播放所有國文作文 ({zhPlaylistCount})</span>
+          </button>
+          <button
+            type="button"
+            disabled={enPlaylistCount === 0}
+            onClick={() => onStartLoopPlayback('en')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-200 bg-teal-50/70 hover:bg-teal-100 text-[#0F5156] text-xs font-semibold disabled:opacity-40 cursor-pointer transition"
+          >
+            <InfinityIcon className="w-3.5 h-3.5" />
+            <span>無限連續播放所有英文作文 ({enPlaylistCount})</span>
+          </button>
         </div>
 
         {/* Onboarding Diagnostic Prompt Card */}
