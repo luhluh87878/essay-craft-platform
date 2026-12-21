@@ -197,6 +197,12 @@ Return this exact JSON schema:
   ],
   "actionableSuggestions": ["3-5 concrete, actionable improvement tips in Traditional Chinese"],
   "stylePreservingRevision": "Full upgraded English essay separated by double newlines: built on the student's core structure and ideas, elevate all sentences to high-scoring model-sentence quality (natural collocations & varied syntax), and expand content with concrete details/examples to meet GSAT length requirements (160-220 words).",
+  "bilingualRevision": [
+    {
+      "english": "Paragraph 1 of the upgraded English essay above",
+      "chinese": "對應第一段的流暢繁體中文翻譯"
+    }
+  ],
   "stylePreservationNotes": "繁體中文說明如何保留學生原本的表達習慣與論點",
   "errorCategoriesDetected": ["1-4 concise error tags in Traditional Chinese"],
   "styleObservation": {

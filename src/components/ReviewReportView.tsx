@@ -561,6 +561,49 @@ export const ReviewReportView: React.FC<ReviewReportViewProps> = ({
         )}
       </section>
 
+      {review.language === 'en' &&
+        Array.isArray(review.bilingualRevision) &&
+        review.bilingualRevision.length > 0 && (
+          <section className="editorial-card p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#1E3A5F]">
+                  英中對照版本（升級修改版逐段譯文）
+                </span>
+                <p className="text-xs text-[#71717A] mt-0.5">
+                  對照英文佳句與繁體中文語意，協助吸收句型結構與搭配詞運用。
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {review.bilingualRevision.map((pair, idx) => (
+                <div
+                  key={idx}
+                  className="p-4 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                      第 {idx + 1} 段
+                    </span>
+                    <ReadAloudBar
+                      text={pair.english}
+                      language="en"
+                      label="朗讀本段"
+                    />
+                  </div>
+                  <p className="text-sm text-[#18181B] leading-relaxed font-serif">
+                    {pair.english}
+                  </p>
+                  <p className="text-sm text-[#52525B] leading-relaxed pt-2 border-t border-[#E5E4DF]">
+                    {pair.chinese}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
       {/* Module 7: Post-Review Knowledge Extraction via Prompt Copy & Paste */}
       <section className="editorial-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

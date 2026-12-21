@@ -212,6 +212,7 @@ export interface EssayReview {
   highlights: EssayHighlight[];
   actionableSuggestions: string[];
   stylePreservingRevision: string;
+  bilingualRevision?: { english: string; chinese: string }[];
   stylePreservationNotes: string;
   errorCategoriesDetected: string[];
   extractionStatus: 'pending' | 'completed' | 'failed';
