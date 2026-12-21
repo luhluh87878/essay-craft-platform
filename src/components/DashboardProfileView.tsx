@@ -11,7 +11,9 @@ import {
   FolderKanban,
   Repeat,
   Settings2,
+  Trash2,
 } from 'lucide-react';
+import { deleteEssayCompletely } from '../services/apiClient';
 import type {
   CoachRole,
   Essay,
@@ -368,48 +370,68 @@ export const DashboardProfileView: React.FC<DashboardProfileViewProps> = ({
             ) : (
               <div className="divide-y divide-[#E5E4DF]">
                 {langEssays.slice(0, 6).map((essay) => (
-                  <button
+                  <div
                     key={essay.id}
-                    type="button"
-                    onClick={() => onOpenEssay(essay.id)}
-                    className="w-full py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#FAFAF8] px-2 -mx-2 rounded-lg transition cursor-pointer"
+                    className="py-3.5 flex items-center justify-between gap-2 hover:bg-[#FAFAF8] px-2 -mx-2 rounded-lg transition"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs px-2 py-0.5 rounded bg-[#F4F3EF] text-[#52525B] border border-[#E5E4DF]">
-                          {essay.essayType}
-                        </span>
-                        {essay.isDiagnostic && (
-                          <span className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                            初始診斷
+                    <button
+                      type="button"
+                      onClick={() => onOpenEssay(essay.id)}
+                      className="flex-1 flex items-center justify-between gap-3 text-left min-w-0 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs px-2 py-0.5 rounded bg-[#F4F3EF] text-[#52525B] border border-[#E5E4DF]">
+                            {essay.essayType}
                           </span>
+                          {essay.isDiagnostic && (
+                            <span className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              初始診斷
+                            </span>
+                          )}
+                          <span className="text-sm font-semibold text-[#18181B] truncate">
+                            {essay.title}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-[#71717A] mt-1">
+                          <span>
+                            {essay.wordCount}{' '}
+                            {language === 'zh' ? '字' : 'words'}
+                          </span>
+                          <span>v{essay.currentVersionNumber || 1}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {new Date(essay.updatedAt).toLocaleDateString('zh-TW')}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        {typeof essay.latestOverallScore === 'number' ? (
+                          <span className="text-sm font-bold text-[#1E3A5F]">
+                            {essay.latestOverallScore} 分
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[#71717A]">草稿中</span>
                         )}
-                        <span className="text-sm font-semibold text-[#18181B] truncate">
-                          {essay.title}
-                        </span>
                       </div>
-                      <div className="flex items-center gap-3 text-xs text-[#71717A] mt-1">
-                        <span>
-                          {essay.wordCount}{' '}
-                          {language === 'zh' ? '字' : 'words'}
-                        </span>
-                        <span>v{essay.currentVersionNumber || 1}</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          {new Date(essay.updatedAt).toLocaleDateString('zh-TW')}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      {typeof essay.latestOverallScore === 'number' ? (
-                        <span className="text-sm font-bold text-[#1E3A5F]">
-                          {essay.latestOverallScore} 分
-                        </span>
-                      ) : (
-                        <span className="text-xs text-[#71717A]">草稿中</span>
-                      )}
-                    </div>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (
+                          window.confirm(
+                            `確定要刪除《${essay.title}》以及它的批改與版本紀錄嗎？此動作無法復原。`
+                          )
+                        ) {
+                          await deleteEssayCompletely(essay.id);
+                        }
+                      }}
+                      className="p-1.5 text-[#A1A1AA] hover:text-red-700 cursor-pointer shrink-0"
+                      title="刪除文章"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}

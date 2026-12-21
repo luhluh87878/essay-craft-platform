@@ -60,6 +60,7 @@ import {
   saveEssayDraft,
 } from '../services/firestoreService';
 import {
+  deleteEssayCompletely,
   extractTextFromFile,
   importPastedEssayReview,
 } from '../services/apiClient';
@@ -695,9 +696,17 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => deleteEssay(e.id)}
+                    onClick={async () => {
+                      if (
+                        window.confirm(
+                          `確定要刪除《${e.title}》以及它的批改與版本紀錄嗎？此動作無法復原。`
+                        )
+                      ) {
+                        await deleteEssayCompletely(e.id);
+                      }
+                    }}
                     className="p-1.5 text-[#A1A1AA] hover:text-red-700 cursor-pointer"
-                    title="刪除草稿"
+                    title="刪除文章"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1207,6 +1216,26 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
           >
             <History className="w-3.5 h-3.5" />
             <span>版本 ({essayVersions.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (
+                window.confirm(
+                  `確定要刪除《${activeEssay.title}》以及它的批改與版本紀錄嗎？此動作無法復原。`
+                )
+              ) {
+                const idToDelete = activeEssay.id;
+                onSelectEssayId(null);
+                await deleteEssayCompletely(idToDelete);
+              }
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-medium cursor-pointer"
+            title="刪除這篇文章"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>刪除文章</span>
           </button>
         </div>
       </div>

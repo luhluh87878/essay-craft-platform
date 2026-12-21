@@ -95,3 +95,21 @@ export async function importCoachTurn(params: {
     conversationId: string;
   }>('/api/coach/import-turn', params);
 }
+
+export async function deleteEssayCompletely(essayId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('請先登入 Google 帳號後再刪除文章。');
+  }
+  const token = await user.getIdToken();
+  const res = await fetch(`/api/essays/${encodeURIComponent(essayId)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || '刪除文章失敗，請稍後重試。');
+  }
+}

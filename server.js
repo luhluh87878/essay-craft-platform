@@ -126,6 +126,53 @@ app.post('/api/extract-text', requireAuth, upload.single('file'), async (req, re
   }
 });
 
+// 0b. Delete an essay and its associated versions, reviews, and pending proposals
+app.delete('/api/essays/:essayId', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const { essayId } = req.params;
+    const essayRef = adminDb.collection('essays').doc(essayId);
+    const essaySnap = await essayRef.get();
+
+    if (!essaySnap.exists || essaySnap.data()?.ownerId !== uid) {
+      return res.status(404).json({ message: '找不到該篇文章或沒有刪除權限。' });
+    }
+
+    const [versionsSnap, reviewsSnap, proposalsSnap] = await Promise.all([
+      adminDb
+        .collection('essay_versions')
+        .where('ownerId', '==', uid)
+        .where('essayId', '==', essayId)
+        .get(),
+      adminDb
+        .collection('essay_reviews')
+        .where('ownerId', '==', uid)
+        .where('essayId', '==', essayId)
+        .get(),
+      adminDb
+        .collection('extraction_proposals')
+        .where('ownerId', '==', uid)
+        .where('essayId', '==', essayId)
+        .get(),
+    ]);
+
+    const batch = adminDb.batch();
+    batch.delete(essayRef);
+    versionsSnap.docs.forEach((d) => batch.delete(d.ref));
+    reviewsSnap.docs.forEach((d) => batch.delete(d.ref));
+    proposalsSnap.docs.forEach((d) => {
+      if (d.data()?.status === 'pending') {
+        batch.delete(d.ref);
+      }
+    });
+    await batch.commit();
+
+    return res.json({ ok: true, deletedEssayId: essayId });
+  } catch (err) {
+    return handleApiError(res, err, '刪除文章失敗，請稍後重試');
+  }
+});
+
 // 1. Import pasted AI Deep Essay Review JSON (zero-API-key workflow)
 app.post('/api/essays/:essayId/import-review', requireAuth, async (req, res) => {
   try {
