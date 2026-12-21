@@ -8,19 +8,23 @@ export interface VoiceOption {
   isNatural: boolean;
 }
 
+function normalizeLangTag(lang: string): string {
+  return (lang || '').replace(/_/g, '-');
+}
+
 function scoreVoice(v: SpeechSynthesisVoice, language: Language): number {
-  const lang = (v.lang || '').toLowerCase();
+  const lang = normalizeLangTag(v.lang).toLowerCase();
   const name = (v.name || '').toLowerCase();
 
   let score = 0;
   if (language === 'zh') {
-    if (lang === 'zh-tw' || lang === 'zh_tw') score += 100;
-    else if (lang.startsWith('zh-hant')) score += 90;
-    else if (lang.startsWith('zh')) score += 40;
+    if (lang === 'zh-tw' || lang === 'cmn-hant-tw') score += 100;
+    else if (lang.startsWith('zh-hant') || lang.startsWith('cmn-hant')) score += 90;
+    else if (lang.startsWith('zh') || lang.startsWith('cmn')) score += 40;
     else return -1;
   } else {
-    if (lang === 'en-us' || lang === 'en_us') score += 100;
-    else if (lang === 'en-gb' || lang === 'en_gb') score += 90;
+    if (lang === 'en-us') score += 100;
+    else if (lang === 'en-gb') score += 90;
     else if (lang.startsWith('en')) score += 70;
     else return -1;
   }
@@ -42,7 +46,7 @@ function scoreVoice(v: SpeechSynthesisVoice, language: Language): number {
   ) {
     score += 35;
   }
-  if (v.localService) score += 5;
+  if (v.localService) score += 15;
   return score;
 }
 
@@ -64,7 +68,7 @@ export function getRankedVoices(language: Language): {
     voices: scored.map(({ v }) => ({
       voiceURI: v.voiceURI,
       name: v.name,
-      lang: v.lang,
+      lang: normalizeLangTag(v.lang),
       isNatural: /natural|online|neural|google|premium|enhanced/i.test(v.name),
     })),
   };
@@ -403,7 +407,7 @@ export function usePlaylistSpeechReader() {
       chunksRef.current = allChunks;
       setTotalChunks(allChunks.length);
 
-      const speakChunk = (cIdx: number, useDefaultVoice = false) => {
+      const speakChunk = (cIdx: number, fallbackStep = 0) => {
         if (cancelledRef.current) return;
         if (cIdx >= allChunks.length) {
           // Infinite loop: advance to next track modulo length
@@ -420,19 +424,34 @@ export function usePlaylistSpeechReader() {
         setCurrentChunkText(allChunks[cIdx]);
 
         const utterance = new SpeechSynthesisUtterance(allChunks[cIdx]);
-        if (!useDefaultVoice) {
-          const { rawVoices } = getRankedVoices(langRef.current);
-          const chosen =
-            rawVoices.find((v) => v.voiceURI === voiceURIRef.current) ||
-            rawVoices[0];
-          if (chosen) {
-            utterance.voice = chosen;
-            utterance.lang = chosen.lang;
+        const { rawVoices } = getRankedVoices(langRef.current);
+
+        // Build ordered voice/lang candidates:
+        // 0: user-selected voice (or top ranked)
+        // 1..N: other ranked voices for this language
+        // N+1..: bare lang fallbacks without explicit voice
+        const orderedVoices: SpeechSynthesisVoice[] = [];
+        const selected = rawVoices.find((v) => v.voiceURI === voiceURIRef.current);
+        if (selected) orderedVoices.push(selected);
+        for (const v of rawVoices) {
+          if (!selected || v.voiceURI !== selected.voiceURI) {
+            orderedVoices.push(v);
+          }
+        }
+        const bareLangFallbacks =
+          langRef.current === 'zh' ? ['zh-TW', 'zh-CN', 'zh'] : ['en-US', 'en-GB', 'en'];
+
+        if (fallbackStep < orderedVoices.length) {
+          const chosen = orderedVoices[fallbackStep];
+          utterance.voice = chosen;
+          utterance.lang = normalizeLangTag(chosen.lang);
+        } else {
+          const langIdx = fallbackStep - orderedVoices.length;
+          if (langIdx < bareLangFallbacks.length) {
+            utterance.lang = bareLangFallbacks[langIdx];
           } else {
             utterance.lang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
           }
-        } else {
-          utterance.lang = langRef.current === 'zh' ? 'zh-TW' : 'en-US';
         }
 
         utterance.rate = rateRef.current;
@@ -440,7 +459,7 @@ export function usePlaylistSpeechReader() {
 
         utterance.onend = () => {
           if (!cancelledRef.current) {
-            speakChunk(cIdx + 1, useDefaultVoice);
+            speakChunk(cIdx + 1, fallbackStep);
           }
         };
         utterance.onerror = (ev: SpeechSynthesisErrorEvent) => {
@@ -448,19 +467,21 @@ export function usePlaylistSpeechReader() {
           if (ev.error === 'interrupted' || ev.error === 'canceled') {
             return;
           }
-          // Fallback once to default system voice if selected voice failed
-          if (!useDefaultVoice) {
-            speakChunk(cIdx, true);
+          const maxSteps = orderedVoices.length + bareLangFallbacks.length;
+          if (fallbackStep + 1 < maxSteps) {
+            speakChunk(cIdx, fallbackStep + 1);
             return;
           }
           setStatus('paused');
-          setErrorMessage('語音播放受瀏覽器限制或暫時中斷，請點擊「繼續」或切換發音聲音。');
+          setErrorMessage(
+            `此裝置無法播放${langRef.current === 'zh' ? '中文' : '英文'}語音（${ev.error || 'unknown'}）。請確認手機系統已下載「中文語音資料」或嘗試點擊「繼續」。`
+          );
         };
 
         window.speechSynthesis.speak(utterance);
       };
 
-      speakChunk(startChunkIdx, false);
+      speakChunk(startChunkIdx, 0);
     },
     [supported]
   );
