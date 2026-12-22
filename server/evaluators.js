@@ -401,6 +401,23 @@ export function normalizeReviewOutput({
     stylePreservingRevision: String(
       raw.stylePreservingRevision || version.fullText
     ).slice(0, 30000),
+    ...(Array.isArray(raw.bilingualRevision)
+      ? {
+          bilingualRevision: raw.bilingualRevision
+            .filter(
+              (item) =>
+                item &&
+                typeof item === 'object' &&
+                typeof item.english === 'string' &&
+                typeof item.chinese === 'string'
+            )
+            .slice(0, 30)
+            .map((item) => ({
+              english: String(item.english).slice(0, 4000),
+              chinese: String(item.chinese).slice(0, 4000),
+            })),
+        }
+      : {}),
     stylePreservationNotes: String(raw.stylePreservationNotes || '').slice(0, 2000),
     errorCategoriesDetected,
     extractionStatus: 'pending',
