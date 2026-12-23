@@ -22,14 +22,46 @@ function profileSummaryBlock(writingProfile: WritingProfile | null): string {
 - 反覆出現的問題：${writingProfile.recurringIssues.map((i) => `${i.tag}(${i.count}次)`).join('、') || '尚無'}`;
 }
 
+function vaultSummaryBlock(
+  knowledgeItems: KnowledgeItem[] | undefined,
+  language: Language
+): string {
+  if (!knowledgeItems || knowledgeItems.length === 0) return '';
+  const relevant = knowledgeItems
+    .filter((k) => k.language === language || k.language === 'both')
+    .slice(0, 25);
+  if (relevant.length === 0) return '';
+
+  const catLabels: Record<string, string> = {
+    personal_experience: '個人經驗',
+    reading_material: '閱讀素材',
+    perspective_material: '觀點素材',
+    language_material: '語言佳句',
+  };
+
+  const lines = relevant.map((k, idx) => {
+    const snippet = k.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+    const topics = k.applicableTopics?.length ? `｜適用主題：${k.applicableTopics.slice(0, 4).join('、')}` : '';
+    return `${idx + 1}. [${catLabels[k.vaultCategory] || k.vaultCategory}] ${k.title}${topics}\n   內容：${snippet}${k.content.length > 180 ? '…' : ''}`;
+  });
+
+  if (language === 'zh') {
+    return `\n【學生個人知識與素材庫（共 ${relevant.length} 筆，改寫時請優先擇優自然融入）】\n說明：以下為學生真實累積的個人經歷、閱讀筆記、思辨觀點與佳句。在大幅升級與擴寫 stylePreservingRevision 時，若與本篇主題契合，請優先從中挑選 1～3 則自然融入例證、意象或論述中（嚴禁捏造未提供的個人經歷）：\n${lines.join('\n')}`;
+  }
+
+  return `\n[STUDENT'S PERSONAL KNOWLEDGE VAULT (${relevant.length} items — WEAVE RELEVANT ONES INTO REVISION)]\nInstruction: Below are the student's real personal experiences, reading notes, arguments, and favorite expressions. When upgrading and expanding stylePreservingRevision, naturally weave 1-3 well-fitting items into the English essay (translate/adapt them into idiomatic, high-scoring English where appropriate; NEVER fabricate unstated experiences):\n${lines.join('\n')}`;
+}
+
 export function buildEssayReviewPrompt(params: {
   essay: Essay;
   essayText: string;
   writingProfile: WritingProfile | null;
+  knowledgeItems?: KnowledgeItem[];
 }): string {
-  const { essay, essayText, writingProfile } = params;
+  const { essay, essayText, writingProfile, knowledgeItems } = params;
   const isGsat = essay.rubricMode !== 'general';
   const hasPrompt = Boolean(essay.promptText && essay.promptText.trim() && !essay.promptText.includes('自由寫作／未指定題目'));
+  const vaultBlock = vaultSummaryBlock(knowledgeItems, essay.language);
 
   if (essay.language === 'zh') {
     const rubricName = isGsat
@@ -40,7 +72,7 @@ export function buildEssayReviewPrompt(params: {
 
 【核心批改鐵律 — 必須嚴格遵守】
 1. **嚴格評分標準（禁止寬鬆給分與同情分）**：請以「高標準學測國寫閱卷委員」的嚴苛尺度評分，絕不灌水。一般高中生普通水準約落在 55～70 分（學測國寫約 12～15 分／25 分）；若出現論點單薄、結構鬆散、表達口語平庸、字數不足或邏輯跳躍，必須誠實扣分並直指病灶。唯有立意深刻、結構嚴密、文字精煉且具文學張力者，方能給予 80 分以上（學測 18 分以上）。
-2. **大幅升級改寫（遠優於原稿的學測 A+ 佳作水準）**：修改版本（stylePreservingRevision）不可只做保守小修，而應在保留作者核心立場、視角與真實故事的前提下，**大刀闊斧將平庸或口語的句子徹底重塑為具文學張力、意象鮮明、句式靈動、論述層層遞進的「佳句等級」範文**，並依照學測國寫篇幅（約 500～650 字）自然擴寫細節、例證與深層思辨，讓修改後版本明顯比原稿優秀許多。
+2. **大幅升級改寫（遠優於原稿的學測 A+ 佳作水準）**：修改版本（stylePreservingRevision）不可只做保守小修，而應在保留作者核心立場、視角與真實故事的前提下，**大刀闊斧將平庸或口語的句子徹底重塑為具文學張力、意象鮮明、句式靈動、論述層層遞進的「佳句等級」範文**，並依照學測國寫篇幅（約 500～650 字）自然擴寫細節、例證與深層思辨，讓修改後版本明顯比原稿優秀許多。${vaultBlock ? '若下方「個人知識與素材庫」中有契合本題的素材或佳句，請優先自然融入修改版中！' : ''}
 3. 避免生硬堆砌艱深冷僻成語，追求自然流暢的高階文學質感。
 4. 嚴格區分 "must_fix"（必須修正：錯別字、病句、離題、邏輯跳躍、標點錯誤）與 "optional_polish"（可選優化：詞彙精準度、畫面感、修辭層次）。
 5. 評分必須標示為 AI 輔助診斷參考，不可冒充正式大考閱卷結果。
@@ -51,7 +83,7 @@ ${!hasPrompt ? '6. 注意：本篇為使用者自由上傳、未指定題目的�
 【題目標題】${essay.promptTitle}
 ${hasPrompt ? `【題目說明】${essay.promptText}` : '【寫作情境】自由寫作／未指定題目（請依文章自身主旨評量）'}
 ${essay.readingMaterial ? `【參考材料】${essay.readingMaterial}` : ''}
-${profileSummaryBlock(writingProfile)}
+${profileSummaryBlock(writingProfile)}${vaultBlock}
 
 【學生文章標題】${essay.title}
 【學生文章原文】
@@ -143,7 +175,7 @@ ${!hasPrompt ? '6. Note: This essay was uploaded freely without a fixed prompt. 
 [Prompt Title] ${essay.promptTitle}
 ${hasPrompt ? `[Prompt Instructions] ${essay.promptText}` : '[Prompt] Free Writing / Self-Uploaded Essay'}
 ${essay.imageDescription ? `[Picture Description] ${essay.imageDescription}` : ''}
-${profileSummaryBlock(writingProfile)}
+${profileSummaryBlock(writingProfile)}${vaultBlock}
 
 [Student Essay Title] ${essay.title}
 [Student Essay Text]
@@ -516,4 +548,40 @@ ${transcript ? `\n【先前對話】\n${transcript}` : ''}
 
 【學生最新提問】
 ${userMessage}`;
+}
+
+export function buildBulkKnowledgeImportPrompt(rawText: string): string {
+  return `你是一位專精台灣高中學測國寫與英文作文的知識庫架構師。使用者貼上了一大段個人累積的作文佳句、生活經驗、思考筆記或閱讀摘錄，請協助「自動拆解成多筆獨立、可長期複習的結構化素材」，並「只回傳單一 JSON 物件」（可放在 \`\`\`json ... \`\`\` 區塊內），不要加多餘寒暄。
+
+【拆解與分類原則】
+1. 依主題或段落自然切分（例如每一則編號心得、獨立佳句、生活反思各自成為一筆素材；不要把完全不同主題混在同一筆，也不要過度拆碎導致語意不完整）。
+2. 每筆素材不可捏造使用者未寫到的經歷，完整保留原文核心句子與觀點。
+3. vaultCategory 必須為以下四者之一：
+   - "personal_experience"（生活事件、摺紙/西洋棋/健身/攝影等親身經歷與反思）
+   - "reading_material"（書籍、名言、哲學/科學概念如龐加萊回歸、孫子兵法、蘇軾等）
+   - "perspective_material"（對人生、選擇、成功、自我與認知的觀點思辨）
+   - "language_material"（優美修辭、金句、適合直接套用的開頭/結尾句）
+4. reviewCategory 必須為以下之一：
+   - "zh_technique" | "en_expression" | "common_error" | "great_expression" | "personal_reading" | "writing_concept"
+
+【使用者貼上的原始筆記／佳句內容】
+${rawText.trim()}
+
+請嚴格輸出以下 JSON 格式：
+{
+  "items": [
+    {
+      "title": "精準簡短的素材標題（15字以內）",
+      "content": "完整保留的素材原文內容",
+      "vaultCategory": "personal_experience",
+      "reviewCategory": "personal_reading",
+      "language": "zh",
+      "tags": ["標籤1", "標籤2"],
+      "applicableTopics": ["適用作文題型或主題1", "主題2"],
+      "extensibleArguments": ["可延伸的論點方向1"],
+      "zhApplication": "在學測國寫中如何切入運用（簡述）",
+      "enApplication": "How to adapt this idea into a GSAT English essay (brief)"
+    }
+  ]
+}`;
 }

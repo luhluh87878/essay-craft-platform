@@ -4,6 +4,7 @@ import {
   Check,
   Edit3,
   Inbox,
+  Layers,
   MessageSquareText,
   Plus,
   Search,
@@ -27,7 +28,10 @@ import {
   dismissProposal,
   updateKnowledgeItem,
 } from '../services/firestoreService';
-import { buildTransformExperiencePrompt } from '../services/promptBuilders';
+import {
+  buildBulkKnowledgeImportPrompt,
+  buildTransformExperiencePrompt,
+} from '../services/promptBuilders';
 import { extractJsonFromPaste } from '../services/promptPasteUtils';
 import { PromptCopyPasteBox } from './PromptCopyPasteBox';
 import { SpeakInlineButton } from './ReadAloudBar';
@@ -111,6 +115,49 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
 
   // Proposal actions
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
+
+  // Bulk import modal state
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkMode, setBulkMode] = useState<'direct' | 'ai'>('direct');
+  const [bulkRawText, setBulkRawText] = useState('');
+  const [bulkDefaultCat, setBulkDefaultCat] = useState<VaultCategory>('perspective_material');
+  const [bulkDefaultLang, setBulkDefaultLang] = useState<Language | 'both'>('zh');
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+
+  const bulkSegments = useMemo(() => {
+    const raw = bulkRawText.trim();
+    if (!raw) return [];
+    // Split on blank lines or numbered headers like "01｜..." / "1. ..."
+    const blocks = raw
+      .split(/\n{2,}|(?=(?:^|\n)(?:\d{1,2}[｜|.]\s*\S))/)
+      .map((b) => b.trim())
+      .filter((b) => b.length >= 6);
+
+    return blocks.map((block, idx) => {
+      const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+      const firstLine = lines[0] || '';
+      const hasHeader =
+        lines.length > 1 &&
+        (firstLine.length <= 36 || /^\d{1,2}[｜|.]/.test(firstLine));
+      const title = hasHeader
+        ? firstLine.replace(/^\d{1,2}[｜|.]\s*/, '').slice(0, 40)
+        : firstLine.slice(0, 22) + (firstLine.length > 22 ? '…' : '');
+      const content = hasHeader ? lines.slice(1).join('\n') : block;
+      return {
+        id: idx,
+        title: title || `素材 #${idx + 1}`,
+        content: content || block,
+      };
+    });
+  }, [bulkRawText]);
+
+  const bulkAiPromptText = useMemo(() => {
+    if (!bulkRawText.trim()) return '';
+    return buildBulkKnowledgeImportPrompt(bulkRawText);
+  }, [bulkRawText]);
 
   const pendingProposals = useMemo(
     () => proposals.filter((p) => p.status === 'pending'),
@@ -309,8 +356,146 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
     }
   };
 
+  const handleBulkDirectImport = async () => {
+    if (bulkSegments.length === 0) {
+      setBulkError('請先貼上素材內容（以空行或編號分段）。');
+      return;
+    }
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+    setBulkError(null);
+    setBulkSaving(true);
+    setBulkProgress({ done: 0, total: bulkSegments.length });
+    try {
+      const reviewCat: ReviewCategory =
+        bulkDefaultCat === 'language_material'
+          ? 'great_expression'
+          : bulkDefaultCat === 'perspective_material'
+          ? 'writing_concept'
+          : 'personal_reading';
+      let done = 0;
+      for (const seg of bulkSegments) {
+        await createKnowledgeItemWithSchedule(uid, {
+          language: bulkDefaultLang,
+          vaultCategory: bulkDefaultCat,
+          reviewCategory: reviewCat,
+          title: seg.title,
+          content: seg.content,
+          tags: [],
+          applicableTopics: [],
+          extensibleArguments: [],
+          zhApplication: '',
+          enApplication: '',
+          source: 'manual',
+        });
+        done += 1;
+        setBulkProgress({ done, total: bulkSegments.length });
+      }
+      setBulkNotice(`已成功批次匯入 ${done} 筆素材並加入複習排程！`);
+      setBulkRawText('');
+      setShowBulkModal(false);
+    } catch (err) {
+      setBulkError(
+        err instanceof Error ? err.message : '批次匯入過程發生錯誤，請稍後再試。'
+      );
+    } finally {
+      setBulkSaving(false);
+      setBulkProgress(null);
+    }
+  };
+
+  const handleBulkAiImport = async (pasted: string) => {
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+    setBulkError(null);
+    const parsed = extractJsonFromPaste(pasted) as
+      | { items?: Array<Record<string, unknown>> }
+      | Array<Record<string, unknown>>;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.items)
+      ? parsed.items
+      : null;
+    if (!list || list.length === 0) {
+      setBulkError('找不到有效的 items 陣列，請確認貼上的 AI 回覆為完整 JSON 格式。');
+      return;
+    }
+
+    setBulkSaving(true);
+    setBulkProgress({ done: 0, total: list.length });
+    try {
+      const validVaultCats: VaultCategory[] = [
+        'personal_experience',
+        'reading_material',
+        'perspective_material',
+        'language_material',
+      ];
+      const validReviewCats: ReviewCategory[] = [
+        'zh_technique',
+        'en_expression',
+        'common_error',
+        'great_expression',
+        'personal_reading',
+        'writing_concept',
+      ];
+
+      let done = 0;
+      for (const raw of list) {
+        const vCat = validVaultCats.includes(raw.vaultCategory as VaultCategory)
+          ? (raw.vaultCategory as VaultCategory)
+          : 'perspective_material';
+        const rCat = validReviewCats.includes(raw.reviewCategory as ReviewCategory)
+          ? (raw.reviewCategory as ReviewCategory)
+          : 'personal_reading';
+        const lang: Language | 'both' =
+          raw.language === 'en' || raw.language === 'both' ? raw.language : 'zh';
+        await createKnowledgeItemWithSchedule(uid, {
+          language: lang,
+          vaultCategory: vCat,
+          reviewCategory: rCat,
+          title: String(raw.title || `AI 整理素材 #${done + 1}`).slice(0, 180),
+          content: String(raw.content || '').slice(0, 10000),
+          tags: Array.isArray(raw.tags) ? raw.tags.map(String).slice(0, 12) : [],
+          applicableTopics: Array.isArray(raw.applicableTopics)
+            ? raw.applicableTopics.map(String).slice(0, 12)
+            : [],
+          extensibleArguments: Array.isArray(raw.extensibleArguments)
+            ? raw.extensibleArguments.map(String).slice(0, 12)
+            : [],
+          zhApplication: String(raw.zhApplication || ''),
+          enApplication: String(raw.enApplication || ''),
+          source: 'ai_extracted',
+        });
+        done += 1;
+        setBulkProgress({ done, total: list.length });
+      }
+      setBulkNotice(`已成功透過 AI 分類批次匯入 ${done} 筆結構化素材！`);
+      setBulkRawText('');
+      setShowBulkModal(false);
+    } catch (err) {
+      setBulkError(
+        err instanceof Error ? err.message : '儲存 AI 整理結果失敗，請稍後再試。'
+      );
+    } finally {
+      setBulkSaving(false);
+      setBulkProgress(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {bulkNotice && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2">
+          <span>{bulkNotice}</span>
+          <button
+            type="button"
+            onClick={() => setBulkNotice(null)}
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="font-serif-zh text-2xl font-bold text-[#18181B]">
@@ -329,6 +514,17 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
           >
             <MessageSquareText className="w-3.5 h-3.5 text-[#1E3A5F]" />
             <span>素材教練</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBulkError(null);
+              setShowBulkModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] bg-white hover:bg-[#F0F4F8] text-xs font-medium cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>批次匯入大量素材</span>
           </button>
           <button
             type="button"
@@ -845,6 +1041,181 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showBulkModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl border border-[#E5E4DF] max-w-3xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-serif-zh text-lg font-bold text-[#18181B]">
+                  批次匯入大量佳句與筆記素材
+                </h3>
+                <p className="text-xs text-[#71717A] mt-0.5">
+                  一次貼上多段佳句、生活經驗或閱讀摘錄，系統會自動切分並存入個人素材庫，寫作批改時也能直接融入。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !bulkSaving && setShowBulkModal(false)}
+                className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex gap-2 border-b border-[#E5E4DF]">
+              <button
+                type="button"
+                onClick={() => setBulkMode('direct')}
+                className={`px-3 py-2 text-xs font-medium border-b-2 cursor-pointer ${
+                  bulkMode === 'direct'
+                    ? 'border-[#1E3A5F] text-[#1E3A5F]'
+                    : 'border-transparent text-[#71717A]'
+                }`}
+              >
+                方式一：自動分段一鍵匯入（免 AI）
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkMode('ai')}
+                className={`px-3 py-2 text-xs font-medium border-b-2 cursor-pointer ${
+                  bulkMode === 'ai'
+                    ? 'border-[#1E3A5F] text-[#1E3A5F]'
+                    : 'border-transparent text-[#71717A]'
+                }`}
+              >
+                方式二：AI 智慧分類與標籤批次匯入
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#18181B] mb-1">
+                貼上全部素材內容（支援空行分段或 01｜標題、1. 標題 等編號格式）
+              </label>
+              <textarea
+                rows={8}
+                value={bulkRawText}
+                onChange={(e) => setBulkRawText(e.target.value)}
+                placeholder="直接把整份佳句、摺紙/西洋棋/健身/攝影心得或思辨筆記全部貼在這裡..."
+                className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg leading-relaxed"
+              />
+            </div>
+
+            {bulkMode === 'direct' ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#18181B] mb-1">
+                      預設素材分類
+                    </label>
+                    <select
+                      value={bulkDefaultCat}
+                      onChange={(e) => setBulkDefaultCat(e.target.value as VaultCategory)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+                    >
+                      {VAULT_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#18181B] mb-1">
+                      適用語科
+                    </label>
+                    <select
+                      value={bulkDefaultLang}
+                      onChange={(e) => setBulkDefaultLang(e.target.value as Language | 'both')}
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E4DF] rounded-lg"
+                    >
+                      <option value="zh">國文作文</option>
+                      <option value="en">英文作文</option>
+                      <option value="both">國／英雙語通用（推薦）</option>
+                    </select>
+                  </div>
+                </div>
+
+                {bulkSegments.length > 0 && (
+                  <div className="p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] space-y-1.5">
+                    <div className="text-xs font-semibold text-[#1E3A5F]">
+                      已自動辨識出 {bulkSegments.length} 筆素材預覽：
+                    </div>
+                    <div className="max-h-32 overflow-y-auto space-y-1 text-[11px] text-[#52525B]">
+                      {bulkSegments.slice(0, 15).map((s) => (
+                        <div key={s.id} className="truncate">
+                          • <strong className="text-[#18181B]">{s.title}</strong> — {s.content}
+                        </div>
+                      ))}
+                      {bulkSegments.length > 15 && (
+                        <div className="text-[#71717A]">
+                          …另外還有 {bulkSegments.length - 15} 筆將一併匯入
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {bulkProgress && (
+                  <div className="text-xs text-[#1E3A5F] font-medium">
+                    正在寫入素材庫與複習排程：{bulkProgress.done} / {bulkProgress.total} ...
+                  </div>
+                )}
+
+                {bulkError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                    {bulkError}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E4DF]">
+                  <button
+                    type="button"
+                    disabled={bulkSaving}
+                    onClick={() => setShowBulkModal(false)}
+                    className="px-4 py-2 text-xs font-medium border border-[#E5E4DF] rounded-lg cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkSaving || bulkSegments.length === 0}
+                    onClick={handleBulkDirectImport}
+                    className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50"
+                  >
+                    {bulkSaving
+                      ? `匯入中 (${bulkProgress?.done ?? 0}/${bulkProgress?.total ?? 0})...`
+                      : `一鍵全部存入 (${bulkSegments.length} 筆)`}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {bulkProgress && (
+                  <div className="text-xs text-[#1E3A5F] font-medium">
+                    正在寫入 AI 分類素材：{bulkProgress.done} / {bulkProgress.total} ...
+                  </div>
+                )}
+                {bulkRawText.trim() ? (
+                  <PromptCopyPasteBox
+                    title="步驟 1–2：複製整理提示詞 → 貼回 AI 輸出的 JSON"
+                    subtitle="若一次內容非常多（超過 20 段），建議分 2～3 批貼上給 AI，避免 AI 回覆被字數截斷。"
+                    promptText={bulkAiPromptText}
+                    submitLabel="解析並批次存入全部素材"
+                    busy={bulkSaving}
+                    error={bulkError}
+                    onSubmitPaste={handleBulkAiImport}
+                  />
+                ) : (
+                  <div className="p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] text-xs text-[#71717A]">
+                    請先在上方貼入要讓 AI 分類整理的文字內容，提示詞會自動生成。
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

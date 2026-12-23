@@ -160,6 +160,7 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   const [aiTargetWeakness, setAiTargetWeakness] = useState(true);
   const [aiGenError, setAiGenError] = useState<string | null>(null);
   const [aiSavingPrompt, setAiSavingPrompt] = useState(false);
+  const [includeVaultInReview, setIncludeVaultInReview] = useState(true);
 
   // Editor state
   const activeEssay = useMemo(
@@ -331,14 +332,20 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
     [language, aiType, aiTopicHint, preferredRubricMode, writingProfile, aiTargetWeakness]
   );
 
+  const relevantVaultCount = useMemo(() => {
+    const lang = activeEssay?.language || language;
+    return knowledgeItems.filter((k) => k.language === lang || k.language === 'both').length;
+  }, [knowledgeItems, activeEssay?.language, language]);
+
   const reviewPromptText = useMemo(() => {
     if (!activeEssay) return '';
     return buildEssayReviewPrompt({
       essay: { ...activeEssay, title, rubricMode },
       essayText: currentFullText,
       writingProfile,
+      knowledgeItems: includeVaultInReview ? knowledgeItems : undefined,
     });
-  }, [activeEssay, title, rubricMode, currentFullText, writingProfile]);
+  }, [activeEssay, title, rubricMode, currentFullText, writingProfile, includeVaultInReview, knowledgeItems]);
 
   const handleStartPrompt = async (prompt: EssayPrompt) => {
     const uid = ownerId || (await onRequireAuth());
@@ -1907,10 +1914,26 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
             </div>
 
             {step === 6 && (
-              <div className="pt-2">
+              <div className="pt-2 space-y-3">
+                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] cursor-pointer text-xs text-[#18181B]">
+                  <input
+                    type="checkbox"
+                    checked={includeVaultInReview}
+                    onChange={(e) => setIncludeVaultInReview(e.target.checked)}
+                    className="mt-0.5 rounded border-[#D4D4D8] text-[#1E3A5F]"
+                  />
+                  <span>
+                    <strong className="font-semibold text-[#1E3A5F]">
+                      批改與升級改寫時，自動附帶我的「個人素材庫」（目前可用 {relevantVaultCount} 筆）
+                    </strong>
+                    <span className="block text-[#71717A] mt-0.5">
+                      勾選後，提示詞會帶入你累積的個人經驗、閱讀筆記與佳句，讓 AI 在升級文章時擇優自然融入。
+                    </span>
+                  </span>
+                </label>
                 <PromptCopyPasteBox
                   title="步驟 6：AI 深度批改（複製提示詞 → 貼上批改 JSON）"
-                  subtitle="本提示詞已包含你的個人風格檔案、評分標準與禁止範文腔規則。複製給 AI 後，將完整 JSON 貼回下方即可產生 A–G 批改報告並更新個人風格。"
+                  subtitle="本提示詞已包含你的個人風格檔案、個人素材庫（若已勾選）、嚴格評分標準與佳作升級規則。複製給 AI 後，將完整 JSON 貼回下方即可產生批改報告。"
                   promptText={reviewPromptText}
                   submitLabel="解析並儲存深度批改報告"
                   busy={submittingReview}
