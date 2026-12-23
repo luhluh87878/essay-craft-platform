@@ -381,6 +381,8 @@ export async function createKnowledgeItemWithSchedule(
     enApplication: string;
     exampleError?: string;
     exampleCorrection?: string;
+    aiCritique?: string;
+    upgradedVersion?: string;
     source: 'manual' | 'ai_extracted' | 'highlight';
     sourceEssayIds?: string[];
   }
@@ -413,6 +415,12 @@ export async function createKnowledgeItemWithSchedule(
   }
   if (data.exampleCorrection?.trim()) {
     itemPayload.exampleCorrection = data.exampleCorrection.trim().slice(0, 2000);
+  }
+  if (data.aiCritique?.trim()) {
+    itemPayload.aiCritique = data.aiCritique.trim().slice(0, 4000);
+  }
+  if (data.upgradedVersion?.trim()) {
+    itemPayload.upgradedVersion = data.upgradedVersion.trim().slice(0, 4000);
   }
 
   try {

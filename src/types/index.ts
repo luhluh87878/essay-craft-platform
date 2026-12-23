@@ -275,6 +275,8 @@ export interface KnowledgeItem {
   enApplication: string;
   exampleError?: string;
   exampleCorrection?: string;
+  aiCritique?: string;
+  upgradedVersion?: string;
   source: 'manual' | 'ai_extracted' | 'highlight';
   sourceEssayIds: string[];
   dedupKey: string;

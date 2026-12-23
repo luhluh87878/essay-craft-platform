@@ -126,6 +126,8 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  const [activeBatchIdx, setActiveBatchIdx] = useState(0);
+  const [importedBatchIndices, setImportedBatchIndices] = useState<number[]>([]);
 
   const bulkSegments = useMemo(() => {
     const raw = bulkRawText.trim();
@@ -150,14 +152,51 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
         id: idx,
         title: title || `素材 #${idx + 1}`,
         content: content || block,
+        rawBlock: block,
       };
     });
   }, [bulkRawText]);
 
+  const bulkBatches = useMemo(() => {
+    if (bulkSegments.length === 0) return [];
+    const batches: { index: number; items: typeof bulkSegments; text: string }[] = [];
+    let current: typeof bulkSegments = [];
+    let currentChars = 0;
+
+    for (const seg of bulkSegments) {
+      const len = seg.rawBlock.length;
+      if (current.length > 0 && (current.length >= 6 || currentChars + len > 1600)) {
+        batches.push({
+          index: batches.length,
+          items: current,
+          text: current.map((s) => s.rawBlock).join('\n\n'),
+        });
+        current = [];
+        currentChars = 0;
+      }
+      current.push(seg);
+      currentChars += len;
+    }
+    if (current.length > 0) {
+      batches.push({
+        index: batches.length,
+        items: current,
+        text: current.map((s) => s.rawBlock).join('\n\n'),
+      });
+    }
+    return batches;
+  }, [bulkSegments]);
+
+  const safeBatchIdx = Math.min(activeBatchIdx, Math.max(0, bulkBatches.length - 1));
+  const currentBatch = bulkBatches[safeBatchIdx];
+
   const bulkAiPromptText = useMemo(() => {
-    if (!bulkRawText.trim()) return '';
-    return buildBulkKnowledgeImportPrompt(bulkRawText);
-  }, [bulkRawText]);
+    if (!currentBatch) return '';
+    return buildBulkKnowledgeImportPrompt(currentBatch.text, {
+      index: safeBatchIdx + 1,
+      total: bulkBatches.length,
+    });
+  }, [currentBatch, safeBatchIdx, bulkBatches.length]);
 
   const pendingProposals = useMemo(
     () => proposals.filter((p) => p.status === 'pending'),
@@ -464,14 +503,31 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
             : [],
           zhApplication: String(raw.zhApplication || ''),
           enApplication: String(raw.enApplication || ''),
+          aiCritique: raw.aiCritique ? String(raw.aiCritique) : undefined,
+          upgradedVersion: raw.upgradedVersion ? String(raw.upgradedVersion) : undefined,
           source: 'ai_extracted',
         });
         done += 1;
         setBulkProgress({ done, total: list.length });
       }
-      setBulkNotice(`已成功透過 AI 分類批次匯入 ${done} 筆結構化素材！`);
-      setBulkRawText('');
-      setShowBulkModal(false);
+      const nextImported = Array.from(new Set([...importedBatchIndices, safeBatchIdx]));
+      setImportedBatchIndices(nextImported);
+
+      if (bulkBatches.length <= 1 || nextImported.length >= bulkBatches.length) {
+        setBulkNotice(
+          `已成功完成全部批次，匯入 ${done} 筆含 AI 批改評價與升級示範的素材！`
+        );
+        setBulkRawText('');
+        setImportedBatchIndices([]);
+        setActiveBatchIdx(0);
+        setShowBulkModal(false);
+      } else {
+        const nextIdx = bulkBatches.findIndex((b) => !nextImported.includes(b.index));
+        if (nextIdx >= 0) setActiveBatchIdx(nextIdx);
+        setBulkNotice(
+          `第 ${safeBatchIdx + 1} 批（共 ${done} 筆含 AI 評價）已存入素材庫！請繼續處理下一批。`
+        );
+      }
     } catch (err) {
       setBulkError(
         err instanceof Error ? err.message : '儲存 AI 整理結果失敗，請稍後再試。'
@@ -755,6 +811,31 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
                         <div className="text-[11px] text-[#52525B]">
                           <span className="font-semibold text-[#18181B]">可延伸觀點：</span>
                           {item.extensibleArguments.join('；')}
+                        </div>
+                      )}
+
+                      {(item.aiCritique || item.upgradedVersion) && (
+                        <div className="p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] space-y-2 text-[11px]">
+                          {item.aiCritique && (
+                            <div>
+                              <span className="font-semibold text-[#9A3412]">
+                                AI 批改評價：
+                              </span>
+                              <span className="text-[#3F3F46] leading-relaxed">
+                                {item.aiCritique}
+                              </span>
+                            </div>
+                          )}
+                          {item.upgradedVersion && (
+                            <div className="pt-1.5 border-t border-[#E5E4DF]">
+                              <span className="font-semibold text-[#0F5156]">
+                                佳句升級示範：
+                              </span>
+                              <span className="text-[#18181B] leading-relaxed">
+                                {item.upgradedVersion}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1196,22 +1277,61 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
               <div className="space-y-3">
                 {bulkProgress && (
                   <div className="text-xs text-[#1E3A5F] font-medium">
-                    正在寫入 AI 分類素材：{bulkProgress.done} / {bulkProgress.total} ...
+                    正在寫入 AI 分類與批改評價：{bulkProgress.done} / {bulkProgress.total} ...
                   </div>
                 )}
-                {bulkRawText.trim() ? (
-                  <PromptCopyPasteBox
-                    title="步驟 1–2：複製整理提示詞 → 貼回 AI 輸出的 JSON"
-                    subtitle="若一次內容非常多（超過 20 段），建議分 2～3 批貼上給 AI，避免 AI 回覆被字數截斷。"
-                    promptText={bulkAiPromptText}
-                    submitLabel="解析並批次存入全部素材"
-                    busy={bulkSaving}
-                    error={bulkError}
-                    onSubmitPaste={handleBulkAiImport}
-                  />
+                {bulkBatches.length > 0 ? (
+                  <div className="space-y-3">
+                    <div className="p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#1E3A5F]">
+                          系統已自動切分為 {bulkBatches.length} 批（每批約 6 段以內，確保 AI 完整產出每則批改評價與升級示範）
+                        </span>
+                        <span className="text-[#71717A]">
+                          已完成 {importedBatchIndices.length} / {bulkBatches.length} 批
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {bulkBatches.map((b) => {
+                          const isDone = importedBatchIndices.includes(b.index);
+                          const isActive = b.index === safeBatchIdx;
+                          return (
+                            <button
+                              key={b.index}
+                              type="button"
+                              onClick={() => {
+                                setBulkError(null);
+                                setActiveBatchIdx(b.index);
+                              }}
+                              className={`px-2.5 py-1 rounded text-xs font-medium border cursor-pointer transition ${
+                                isActive
+                                  ? 'bg-[#1E3A5F] text-white border-[#1E3A5F]'
+                                  : isDone
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-white text-[#52525B] border-[#E5E4DF] hover:border-[#A1A1AA]'
+                              }`}
+                            >
+                              {isDone ? '✓ ' : ''}第 {b.index + 1} 批（{b.items.length} 則）
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <PromptCopyPasteBox
+                      key={`batch_${safeBatchIdx}`}
+                      title={`第 ${safeBatchIdx + 1} / ${bulkBatches.length} 批：複製提示詞 → 貼回 AI 輸出的 JSON`}
+                      subtitle="本批提示詞會要求 AI 為本批每一則素材產出分類、嚴格批改評價（aiCritique）與佳句升級示範（upgradedVersion）。"
+                      promptText={bulkAiPromptText}
+                      submitLabel={`解析並存入第 ${safeBatchIdx + 1} 批素材與評價`}
+                      busy={bulkSaving}
+                      error={bulkError}
+                      onSubmitPaste={handleBulkAiImport}
+                    />
+                  </div>
                 ) : (
                   <div className="p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] text-xs text-[#71717A]">
-                    請先在上方貼入要讓 AI 分類整理的文字內容，提示詞會自動生成。
+                    請先在上方貼入要讓 AI 分段批改整理的文字內容，系統會自動分批並生成提示詞。
                   </div>
                 )}
               </div>

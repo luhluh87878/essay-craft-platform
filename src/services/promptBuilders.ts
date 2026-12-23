@@ -550,21 +550,30 @@ ${transcript ? `\n【先前對話】\n${transcript}` : ''}
 ${userMessage}`;
 }
 
-export function buildBulkKnowledgeImportPrompt(rawText: string): string {
-  return `你是一位專精台灣高中學測國寫與英文作文的知識庫架構師。使用者貼上了一大段個人累積的作文佳句、生活經驗、思考筆記或閱讀摘錄，請協助「自動拆解成多筆獨立、可長期複習的結構化素材」，並「只回傳單一 JSON 物件」（可放在 \`\`\`json ... \`\`\` 區塊內），不要加多餘寒暄。
-
-【拆解與分類原則】
+export function buildBulkKnowledgeImportPrompt(
+  rawText: string,
+  batchInfo?: { index: number; total: number }
+): string {
+  const batchHeader = batchInfo
+    ? `\n【目前處理批次】第 ${batchInfo.index} 批／共 ${batchInfo.total} 批（請務必為本批每一則素材都產出完整分類、嚴格批改評價與升級示範，不要遺漏任何一則）\n`
+    : '';
+  return `你是一位嚴格且專業的台灣高中學測國寫與英文作文閱卷教師兼知識庫架構師。使用者貼上了一批個人累積的作文佳句、生活經驗、思考筆記或閱讀摘錄，請協助「自動拆解成多筆獨立的結構化素材，並為每一筆素材產出嚴格的批改評價與佳句升級示範」，並「只回傳單一 JSON 物件」（可放在 \`\`\`json ... \`\`\` 區塊內），不要加多餘寒暄。
+${batchHeader}
+【拆解、評價與分類原則】
 1. 依主題或段落自然切分（例如每一則編號心得、獨立佳句、生活反思各自成為一筆素材；不要把完全不同主題混在同一筆，也不要過度拆碎導致語意不完整）。
-2. 每筆素材不可捏造使用者未寫到的經歷，完整保留原文核心句子與觀點。
-3. vaultCategory 必須為以下四者之一：
+2. 每筆素材不可捏造使用者未寫到的經歷，\`content\` 欄位完整保留原文核心句子與觀點。
+3. **必須為每一筆素材產出 \`aiCritique\`（批改評價）與 \`upgradedVersion\`（佳句升級示範）**：
+   - \`aiCritique\`：以學測高分標準嚴格點評這段素材的寫作優點、思想深度，並指出其邏輯單薄處、口語贅字、或若放進考場作文還缺少什麼細節／轉折。
+   - \`upgradedVersion\`：保留原作者立場與真實經驗，將這段素材打磨為「學測 A+ 佳句／高分段落等級」的升級示範（可適度擴充畫面感或思辨深度）。
+4. vaultCategory 必須為以下四者之一：
    - "personal_experience"（生活事件、摺紙/西洋棋/健身/攝影等親身經歷與反思）
    - "reading_material"（書籍、名言、哲學/科學概念如龐加萊回歸、孫子兵法、蘇軾等）
    - "perspective_material"（對人生、選擇、成功、自我與認知的觀點思辨）
    - "language_material"（優美修辭、金句、適合直接套用的開頭/結尾句）
-4. reviewCategory 必須為以下之一：
+5. reviewCategory 必須為以下之一：
    - "zh_technique" | "en_expression" | "common_error" | "great_expression" | "personal_reading" | "writing_concept"
 
-【使用者貼上的原始筆記／佳句內容】
+【本批原始筆記／佳句內容】
 ${rawText.trim()}
 
 請嚴格輸出以下 JSON 格式：
@@ -580,7 +589,9 @@ ${rawText.trim()}
       "applicableTopics": ["適用作文題型或主題1", "主題2"],
       "extensibleArguments": ["可延伸的論點方向1"],
       "zhApplication": "在學測國寫中如何切入運用（簡述）",
-      "enApplication": "How to adapt this idea into a GSAT English essay (brief)"
+      "enApplication": "How to adapt this idea into a GSAT English essay (brief)",
+      "aiCritique": "嚴格批改評價：點出這段素材的優點、考場張力，以及邏輯、用詞或細節上還可加強之處",
+      "upgradedVersion": "保留原意與個人風格的學測 A+ 佳句／段落升級示範"
     }
   ]
 }`;
