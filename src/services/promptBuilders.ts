@@ -39,9 +39,9 @@ export function buildEssayReviewPrompt(params: {
     return `你是一位資深台灣高中國文寫作指導教師與文學編輯。請針對以下國文作文進行完整深度批改，並「只回傳單一 JSON 物件」（可放在 \`\`\`json ... \`\`\` 區塊內），不要加多餘寒暄。
 
 【核心批改鐵律 — 必須嚴格遵守】
-1. 絕對不可以為了追求「華麗文筆」而任意改動作者原意，也不得堆砌生硬、浮誇、矯揉造作的成語或艱深詞彙。
-2. 絕對不可以把使用者的文章改成千篇一律的「考場 AI 範文腔」，必須保留作者的立意核心、視角與真誠情感。
-3. 修改版本（stylePreservingRevision）必須以作者原稿的基礎結構與思想骨幹為核心，在此之上「全面將句子打磨升級為佳句等級」（強化畫面感、精準修辭、句式節奏與文學張力），並「依照台灣學測國寫規定字數（約 500～650 字）自然延長文章、補充具體細節、例證、情感層次或論述深度」，使全篇達到學測高分佳作水準。
+1. **嚴格評分標準（禁止寬鬆給分與同情分）**：請以「高標準學測國寫閱卷委員」的嚴苛尺度評分，絕不灌水。一般高中生普通水準約落在 55～70 分（學測國寫約 12～15 分／25 分）；若出現論點單薄、結構鬆散、表達口語平庸、字數不足或邏輯跳躍，必須誠實扣分並直指病灶。唯有立意深刻、結構嚴密、文字精煉且具文學張力者，方能給予 80 分以上（學測 18 分以上）。
+2. **大幅升級改寫（遠優於原稿的學測 A+ 佳作水準）**：修改版本（stylePreservingRevision）不可只做保守小修，而應在保留作者核心立場、視角與真實故事的前提下，**大刀闊斧將平庸或口語的句子徹底重塑為具文學張力、意象鮮明、句式靈動、論述層層遞進的「佳句等級」範文**，並依照學測國寫篇幅（約 500～650 字）自然擴寫細節、例證與深層思辨，讓修改後版本明顯比原稿優秀許多。
+3. 避免生硬堆砌艱深冷僻成語，追求自然流暢的高階文學質感。
 4. 嚴格區分 "must_fix"（必須修正：錯別字、病句、離題、邏輯跳躍、標點錯誤）與 "optional_polish"（可選優化：詞彙精準度、畫面感、修辭層次）。
 5. 評分必須標示為 AI 輔助診斷參考，不可冒充正式大考閱卷結果。
 ${!hasPrompt ? '6. 注意：本篇為使用者自由上傳、未指定題目的文章，請就文章本身的立意主題評估「切題與主題聚焦程度」。' : ''}
@@ -131,9 +131,9 @@ ${essayText}
   return `You are a senior Taiwanese high school English writing educator and editor. Evaluate the following English essay thoroughly and return ONLY a single valid JSON object (you may wrap it in \`\`\`json ... \`\`\`).
 
 [CRITICAL GRADING RULES]
-1. NEVER rewrite the student's essay into an artificial, overly ornate, or generic AI template filled with pretentious GRE words.
-2. Preserve the student's authentic core ideas and voice, while building upon their base structure to elevate ALL sentences to high-scoring model-sentence quality (natural collocations, vivid phrasing, and varied sentence structures such as participles, relative clauses, and smooth transitions).
-3. Expand and enrich the essay to meet Taiwan GSAT English writing length requirements (at least 120 words, ideally 160-220 words for high-scoring essays) by naturally adding concrete details, examples, sensory descriptions, or deeper reasoning in stylePreservingRevision.
+1. **STRICT GRADING (NO INFLATED SCORES)**: Grade with the rigor of a strict Taiwan GSAT English Chief Examiner. Do NOT give sympathy points or inflate scores. Average high school essays with basic vocabulary, repetitive syntax, Chinglish, or thin content should score around 55-70/100 (or 9-13/20 on GSAT). Reserve 80+/100 (16+/20) strictly for essays with sharp logic, idiomatic collocations, varied syntax, and zero glaring grammar flaws. State exact deduction reasons honestly.
+2. **SUBSTANTIAL UPGRADE (FAR SUPERIOR TO THE ORIGINAL)**: Do NOT settle for minor grammar fixes in stylePreservingRevision. While keeping the student's core stance and personal story, **boldly transform plain, repetitive, or Chinglish sentences into an authentic 18-20/20 GSAT model essay**—using vivid verbs, natural high-level collocations, sophisticated syntax (participle clauses, inversion, appositives, emphatic structures), and seamless logical transitions.
+3. Expand and enrich the essay to meet Taiwan GSAT English writing length requirements (at least 120 words, ideally 160-220 words) by adding concrete details, examples, sensory descriptions, and deeper reasoning in stylePreservingRevision.
 4. Strictly separate "must_fix" (grammar errors, tense inconsistency, subject-verb agreement, Chinglish, spelling, topic relevance) from "optional_polish" (collocation upgrade, sentence variety, smoother transition).
 5. Write all explanations, diagnoses, reasons, and suggestions in clear Traditional Chinese (繁體中文) mixed with exact English quotes/examples.
 ${!hasPrompt ? '6. Note: This essay was uploaded freely without a fixed prompt. Evaluate Content/Relevance based on how well the essay develops its own central topic.' : ''}
