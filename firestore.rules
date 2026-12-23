@@ -154,7 +154,7 @@ service cloud.firestore {
 
     function isValidKnowledgeItem(data) {
       return hasRequiredFields(['ownerId', 'language', 'vaultCategory', 'reviewCategory', 'title', 'content', 'tags', 'applicableTopics', 'extensibleArguments', 'zhApplication', 'enApplication', 'source', 'sourceEssayIds', 'dedupKey', 'occurrenceCount', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['ownerId', 'language', 'vaultCategory', 'reviewCategory', 'title', 'content', 'tags', 'applicableTopics', 'extensibleArguments', 'zhApplication', 'enApplication', 'exampleError', 'exampleCorrection', 'source', 'sourceEssayIds', 'dedupKey', 'occurrenceCount', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'language', 'vaultCategory', 'reviewCategory', 'title', 'content', 'tags', 'applicableTopics', 'extensibleArguments', 'zhApplication', 'enApplication', 'exampleError', 'exampleCorrection', 'aiCritique', 'upgradedVersion', 'source', 'sourceEssayIds', 'dedupKey', 'occurrenceCount', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.language in ['zh', 'en', 'both']
         && data.vaultCategory in ['personal_experience', 'reading_material', 'perspective_material', 'language_material']
@@ -168,6 +168,8 @@ service cloud.firestore {
         && data.enApplication is string && data.enApplication.size() <= 4000
         && (!('exampleError' in data) || (data.exampleError is string && data.exampleError.size() <= 2000))
         && (!('exampleCorrection' in data) || (data.exampleCorrection is string && data.exampleCorrection.size() <= 2000))
+        && (!('aiCritique' in data) || (data.aiCritique is string && data.aiCritique.size() <= 4000))
+        && (!('upgradedVersion' in data) || (data.upgradedVersion is string && data.upgradedVersion.size() <= 4000))
         && data.source in ['manual', 'ai_extracted', 'highlight']
         && data.sourceEssayIds is list && data.sourceEssayIds.size() <= 30
         && data.dedupKey is string && data.dedupKey.size() > 0 && data.dedupKey.size() <= 200
