@@ -113,6 +113,8 @@ export interface Essay {
   promptId: string;
   promptTitle: string;
   promptText: string;
+  promptIntroduction?: string;
+  howToUnderstand?: string;
   readingMaterial?: string;
   imageUrl?: string;
   imageDescription?: string;

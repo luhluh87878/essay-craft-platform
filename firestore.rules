@@ -107,12 +107,14 @@ service cloud.firestore {
 
     function isValidEssay(data) {
       return hasRequiredFields(['ownerId', 'language', 'promptId', 'promptTitle', 'promptText', 'essayType', 'rubricMode', 'isDiagnostic', 'status', 'currentStep', 'title', 'understandingNotes', 'brainstormAngles', 'outlineParagraphs', 'paragraphs', 'fullText', 'wordCount', 'sentenceCount', 'writingDurationSeconds', 'currentVersionNumber', 'linkedMaterialIds', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['ownerId', 'language', 'promptId', 'promptTitle', 'promptText', 'readingMaterial', 'imageUrl', 'imageDescription', 'essayType', 'rubricMode', 'isDiagnostic', 'status', 'currentStep', 'title', 'understandingNotes', 'brainstormAngles', 'outlineParagraphs', 'paragraphs', 'fullText', 'wordCount', 'sentenceCount', 'writingDurationSeconds', 'currentVersionNumber', 'latestReviewId', 'latestOverallScore', 'linkedMaterialIds', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'language', 'promptId', 'promptTitle', 'promptText', 'promptIntroduction', 'howToUnderstand', 'readingMaterial', 'imageUrl', 'imageDescription', 'essayType', 'rubricMode', 'isDiagnostic', 'status', 'currentStep', 'title', 'understandingNotes', 'brainstormAngles', 'outlineParagraphs', 'paragraphs', 'fullText', 'wordCount', 'sentenceCount', 'writingDurationSeconds', 'currentVersionNumber', 'latestReviewId', 'latestOverallScore', 'linkedMaterialIds', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.language in ['zh', 'en']
         && data.promptId is string && data.promptId.size() > 0 && data.promptId.size() <= 128
         && data.promptTitle is string && data.promptTitle.size() <= 200
         && data.promptText is string && data.promptText.size() <= 8000
+        && (!('promptIntroduction' in data) || (data.promptIntroduction is string && data.promptIntroduction.size() <= 4000))
+        && (!('howToUnderstand' in data) || (data.howToUnderstand is string && data.howToUnderstand.size() <= 6000))
         && (!('readingMaterial' in data) || (data.readingMaterial is string && data.readingMaterial.size() <= 12000))
         && (!('imageUrl' in data) || isValidUrl(data.imageUrl))
         && (!('imageDescription' in data) || (data.imageDescription is string && data.imageDescription.size() <= 4000))

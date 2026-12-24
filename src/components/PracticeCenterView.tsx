@@ -67,6 +67,7 @@ import {
 } from '../services/apiClient';
 import {
   buildAiPromptGeneratorPrompt,
+  buildAiWriteEssayPrompt,
   buildEssayReviewPrompt,
 } from '../services/promptBuilders';
 import { extractJsonFromPaste } from '../services/promptPasteUtils';
@@ -161,6 +162,16 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
   const [aiGenError, setAiGenError] = useState<string | null>(null);
   const [aiSavingPrompt, setAiSavingPrompt] = useState(false);
   const [includeVaultInReview, setIncludeVaultInReview] = useState(true);
+
+  // AI Write Essay (from prompt text or photo -> creates essay with intro + how-to-understand -> lands on Step 6)
+  const [showAiWriteModal, setShowAiWriteModal] = useState(false);
+  const [aiWriteType, setAiWriteType] = useState<EssayType>(essayTypes[0]);
+  const [aiWritePromptText, setAiWritePromptText] = useState('');
+  const [aiWriteHasPhoto, setAiWriteHasPhoto] = useState(true);
+  const [aiWriteIncludeVault, setAiWriteIncludeVault] = useState(true);
+  const [aiWriteExtracting, setAiWriteExtracting] = useState(false);
+  const [aiWriteError, setAiWriteError] = useState<string | null>(null);
+  const [aiWriteSaving, setAiWriteSaving] = useState(false);
 
   // Editor state
   const activeEssay = useMemo(
@@ -346,6 +357,92 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
       knowledgeItems: includeVaultInReview ? knowledgeItems : undefined,
     });
   }, [activeEssay, title, rubricMode, currentFullText, writingProfile, includeVaultInReview, knowledgeItems]);
+
+  const aiWritePromptComputed = useMemo(() => {
+    return buildAiWriteEssayPrompt({
+      language,
+      essayType: aiWriteType,
+      rubricMode: preferredRubricMode,
+      promptText: aiWritePromptText,
+      hasAttachedPhoto: aiWriteHasPhoto,
+      knowledgeItems: aiWriteIncludeVault ? knowledgeItems : undefined,
+    });
+  }, [
+    language,
+    aiWriteType,
+    preferredRubricMode,
+    aiWritePromptText,
+    aiWriteHasPhoto,
+    aiWriteIncludeVault,
+    knowledgeItems,
+  ]);
+
+  const handleAiWriteFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAiWriteError(null);
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+    if (file.name.toLowerCase().endsWith('.txt')) {
+      const text = await file.text();
+      setAiWritePromptText(text.trim());
+      return;
+    }
+    setAiWriteExtracting(true);
+    try {
+      const text = await extractTextFromFile(file);
+      setAiWritePromptText(text.trim());
+    } catch (err) {
+      setAiWriteError(
+        err instanceof Error ? err.message : '題目檔案解析失敗，請改用貼上文字或附上照片給 AI。'
+      );
+    } finally {
+      setAiWriteExtracting(false);
+    }
+  };
+
+  const handleImportAiWrittenEssay = async (pasted: string) => {
+    const uid = ownerId || (await onRequireAuth());
+    if (!uid) return;
+    setAiWriteError(null);
+    const parsed = extractJsonFromPaste(pasted) as {
+      promptTitle?: string;
+      promptText?: string;
+      promptIntroduction?: string;
+      howToUnderstand?: string;
+      essayTitle?: string;
+      essayContent?: string;
+    };
+    const content = (parsed.essayContent || '').trim();
+    if (!content) {
+      setAiWriteError('找不到 essayContent（作文內文），請確認貼上的 AI 回覆為完整 JSON。');
+      return;
+    }
+    setAiWriteSaving(true);
+    try {
+      const created = await createFreeUploadEssay(uid, {
+        language,
+        essayType: aiWriteType,
+        rubricMode: preferredRubricMode,
+        title: parsed.essayTitle?.trim() || parsed.promptTitle?.trim() || 'AI 示範作文',
+        promptTitle: parsed.promptTitle?.trim() || parsed.essayTitle?.trim() || '自訂／照片題目',
+        promptText: parsed.promptText?.trim() || aiWritePromptText.trim() || '由 AI 依題目照片辨識整理',
+        promptIntroduction: parsed.promptIntroduction?.trim(),
+        howToUnderstand: parsed.howToUnderstand?.trim(),
+        initialStep: 6,
+        rawContent: content,
+      });
+      setShowAiWriteModal(false);
+      setAiWritePromptText('');
+      onSelectEssayId(created.id);
+    } catch (err) {
+      setAiWriteError(
+        err instanceof Error ? err.message : '儲存 AI 作文失敗，請稍後再試。'
+      );
+    } finally {
+      setAiWriteSaving(false);
+    }
+  };
 
   const handleStartPrompt = async (prompt: EssayPrompt) => {
     const uid = ownerId || (await onRequireAuth());
@@ -656,6 +753,18 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => {
+                setAiWriteType(essayTypes[0]);
+                setAiWriteError(null);
+                setShowAiWriteModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#0F5156] text-[#0F5156] bg-white hover:bg-[#0F5156]/5 text-xs font-semibold cursor-pointer"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>AI 寫作文並破題（題目／照片）</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowAiPromptModal(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] bg-white hover:bg-[#1E3A5F]/5 text-xs font-medium cursor-pointer"
             >
@@ -873,6 +982,128 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
             </div>
           ))}
         </div>
+
+        {/* AI Write Essay Modal (Prompt text/file OR photo attached in AI chat -> intro + how-to-understand + essay -> Step 6) */}
+        {showAiWriteModal && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-xl border border-[#E5E4DF] max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-serif-zh text-lg font-bold text-[#18181B]">
+                    AI 寫作文並破題（支援題目上傳或附照片給 AI）
+                  </h3>
+                  <p className="text-xs text-[#71717A] mt-0.5">
+                    複製下方提示詞（可連同題目照片一起貼給 AI），AI 會回傳「題目介紹」、「遇到這種題目該怎麼理解與破題」與「完整作文」，貼回後會直接存進批改頁面，接著可依原流程進行批改。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !aiWriteSaving && setShowAiWriteModal(false)}
+                  className="text-xs text-[#71717A] hover:text-[#18181B] px-2 py-1 cursor-pointer"
+                >
+                  關閉
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#18181B] mb-1">
+                    目前語科與文體（{language === 'zh' ? '國文' : '英文'}）
+                  </label>
+                  <select
+                    value={aiWriteType}
+                    onChange={(e) => setAiWriteType(e.target.value as EssayType)}
+                    className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg"
+                  >
+                    {essayTypes.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col justify-end">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E5E4DF] bg-[#FAFAF8] hover:bg-[#F4F3EF] text-xs font-medium text-[#18181B] cursor-pointer w-fit">
+                    {aiWriteExtracting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileUp className="w-3.5 h-3.5 text-[#1E3A5F]" />
+                    )}
+                    <span>
+                      {aiWriteExtracting
+                        ? '解析題目檔案中...'
+                        : '上傳題目檔 (.txt / .docx / .pdf)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".txt,.docx,.pdf"
+                      onChange={handleAiWriteFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#18181B] mb-1">
+                  題目內容（若要直接傳「題目照片」給 AI，此欄可留白或簡短補充）
+                </label>
+                <textarea
+                  rows={4}
+                  value={aiWritePromptText}
+                  onChange={(e) => setAiWritePromptText(e.target.value)}
+                  placeholder="貼上題目文字，或留白並勾選下方「我會附題目照片給 AI」..."
+                  className="w-full px-3 py-2 text-xs border border-[#E5E4DF] rounded-lg leading-relaxed"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="flex items-start gap-2 p-2.5 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={aiWriteHasPhoto}
+                    onChange={(e) => setAiWriteHasPhoto(e.target.checked)}
+                    className="mt-0.5 rounded border-[#D4D4D8] text-[#1E3A5F]"
+                  />
+                  <span>
+                    <strong className="text-[#18181B]">我會一併傳「題目照片」給 AI</strong>
+                    <span className="block text-[11px] text-[#71717A]">
+                      提示詞將要求 AI 先辨識照片中的文字與圖片情境
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={aiWriteIncludeVault}
+                    onChange={(e) => setAiWriteIncludeVault(e.target.checked)}
+                    className="mt-0.5 rounded border-[#D4D4D8] text-[#1E3A5F]"
+                  />
+                  <span>
+                    <strong className="text-[#18181B]">
+                      寫作時參考個人素材庫（{relevantVaultCount} 筆）
+                    </strong>
+                    <span className="block text-[11px] text-[#71717A]">
+                      讓 AI 自然融入你累積的經歷、觀點與佳句
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <PromptCopyPasteBox
+                title="複製提示詞（連同照片或題目給 AI）→ 貼回 JSON 存入批改頁面"
+                subtitle="AI 第一次回傳就會同時附上「題目介紹」、「遇到這種題目該怎麼理解」與「完整作文」，貼回後自動進入步驟 6 批改頁面。"
+                promptText={aiWritePromptComputed}
+                submitLabel="解析並存入批改頁面（前往 AI 批改）"
+                busy={aiWriteSaving}
+                error={aiWriteError}
+                onSubmitPaste={handleImportAiWrittenEssay}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Free Upload / Paste Own Article Modal (No Prompt Required) */}
         {showFreeUploadModal && (
@@ -1915,6 +2146,46 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
 
             {step === 6 && (
               <div className="pt-2 space-y-3">
+                {(activeEssay.promptIntroduction || activeEssay.howToUnderstand) && (
+                  <div className="p-4 rounded-xl bg-[#F0F4F8] border border-[#CBD5E1] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#1E3A5F]">
+                        題目介紹與破題理解指南
+                      </span>
+                      <SpeakInlineButton
+                        text={[
+                          activeEssay.promptIntroduction
+                            ? `題目介紹：${activeEssay.promptIntroduction}`
+                            : '',
+                          activeEssay.howToUnderstand
+                            ? `遇到這種題目該怎麼理解：${activeEssay.howToUnderstand}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join('。')}
+                        language="zh"
+                        label="朗讀指南"
+                      />
+                    </div>
+                    {activeEssay.promptIntroduction && (
+                      <div className="text-xs text-[#18181B] leading-relaxed whitespace-pre-line">
+                        <strong className="text-[#1E3A5F] block mb-0.5">
+                          題目介紹：
+                        </strong>
+                        {activeEssay.promptIntroduction}
+                      </div>
+                    )}
+                    {activeEssay.howToUnderstand && (
+                      <div className="text-xs text-[#18181B] leading-relaxed whitespace-pre-line pt-2 border-t border-[#CBD5E1]">
+                        <strong className="text-[#0F5156] block mb-0.5">
+                          遇到這種題目該怎麼理解與破題：
+                        </strong>
+                        {activeEssay.howToUnderstand}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <label className="flex items-start gap-2.5 p-3 rounded-lg bg-[#FAFAF8] border border-[#E5E4DF] cursor-pointer text-xs text-[#18181B]">
                   <input
                     type="checkbox"
@@ -1954,6 +2225,22 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
               <p className="text-xs text-[#52525B] leading-relaxed whitespace-pre-line">
                 {activeEssay.promptText}
               </p>
+              {activeEssay.promptIntroduction && (
+                <div className="pt-2 border-t border-[#E5E4DF] text-xs text-[#3F3F46] whitespace-pre-line">
+                  <span className="font-semibold text-[#1E3A5F] block mb-0.5">
+                    題目介紹：
+                  </span>
+                  {activeEssay.promptIntroduction}
+                </div>
+              )}
+              {activeEssay.howToUnderstand && (
+                <div className="pt-2 border-t border-[#E5E4DF] text-xs text-[#3F3F46] whitespace-pre-line">
+                  <span className="font-semibold text-[#0F5156] block mb-0.5">
+                    破題與理解方式：
+                  </span>
+                  {activeEssay.howToUnderstand}
+                </div>
+              )}
               {activeEssay.imageDescription && (
                 <p className="text-[11px] text-[#71717A] pt-2 border-t border-[#E5E4DF] whitespace-pre-line">
                   {activeEssay.imageDescription}

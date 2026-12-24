@@ -204,7 +204,11 @@ export async function createFreeUploadEssay(
     essayType: EssayType;
     rubricMode: RubricMode;
     title?: string;
+    promptTitle?: string;
     promptText?: string;
+    promptIntroduction?: string;
+    howToUnderstand?: string;
+    initialStep?: number;
     rawContent: string;
   }
 ): Promise<Essay> {
@@ -248,9 +252,10 @@ export async function createFreeUploadEssay(
     cleaned.split(/\n/)[0]?.trim().slice(0, 24) ||
     `自傳文章 (${dateTag})`;
   const finalTitle = (params.title?.trim() || fallbackTitle).slice(0, 200);
-  const finalPromptTitle = params.promptText?.trim()
-    ? finalTitle
-    : '自由上傳文章（未指定題目）';
+  const finalPromptTitle = (
+    params.promptTitle?.trim() ||
+    (params.promptText?.trim() ? finalTitle : '自由上傳文章（未指定題目）')
+  ).slice(0, 200);
 
   const payload: Record<string, unknown> = {
     ownerId,
@@ -258,11 +263,17 @@ export async function createFreeUploadEssay(
     promptId: `free_upload_${Date.now()}`,
     promptTitle: finalPromptTitle,
     promptText: (params.promptText?.trim() || '自由寫作／未指定題目').slice(0, 8000),
+    ...(params.promptIntroduction?.trim()
+      ? { promptIntroduction: params.promptIntroduction.trim().slice(0, 4000) }
+      : {}),
+    ...(params.howToUnderstand?.trim()
+      ? { howToUnderstand: params.howToUnderstand.trim().slice(0, 6000) }
+      : {}),
     essayType: params.essayType,
     rubricMode: params.rubricMode,
     isDiagnostic: false,
     status: 'drafting',
-    currentStep: 5,
+    currentStep: params.initialStep ?? 5,
     title: finalTitle,
     understandingNotes: '',
     brainstormAngles: [],

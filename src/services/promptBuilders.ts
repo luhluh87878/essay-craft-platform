@@ -596,3 +596,52 @@ ${rawText.trim()}
   ]
 }`;
 }
+
+export function buildAiWriteEssayPrompt(params: {
+  language: Language;
+  essayType: EssayType;
+  rubricMode: RubricMode;
+  promptText: string;
+  hasAttachedPhoto: boolean;
+  knowledgeItems?: KnowledgeItem[];
+}): string {
+  const {
+    language,
+    essayType,
+    rubricMode,
+    promptText,
+    hasAttachedPhoto,
+    knowledgeItems,
+  } = params;
+  const vaultBlock = vaultSummaryBlock(knowledgeItems, language);
+  const isZh = language === 'zh';
+  const lengthRule = isZh
+    ? '台灣學測國寫高分篇幅（約 550～650 字，分段明確，以雙換行分段）'
+    : 'Taiwan GSAT English high-scoring length (180-220 words, separated by double newlines)';
+
+  const photoInstruction = hasAttachedPhoto
+    ? '【重要：圖片／照片題目辨識】使用者已一併附上題目照片或圖片，請先仔細讀取圖片中的所有題目文字、圖表數據或四格漫畫／情境細節，再完成以下解析與作文。'
+    : '若使用者有額外附上題目圖片或照片，請先仔細辨識圖片中的題目文字與畫面細節，再完成以下解析與作文。';
+
+  return `你是一位資深台灣高中${isZh ? '國文（學測國寫）' : '英文（學測英文作文）'}命題研究教師兼高分範文作家。請針對以下題目（或附上的題目照片），先提供「題目介紹」與「遇到這種題目該怎麼理解與破題」，再撰寫一篇符合${rubricMode === 'gsat' ? '學測' : '進階'}高分水準的完整示範作文，並「只回傳單一 JSON 物件」（可放在 \`\`\`json ... \`\`\` 區塊內），不要加多餘寒暄。
+
+${photoInstruction}
+
+【目標語科】${isZh ? '國文作文' : '英文作文（注意：promptIntroduction 與 howToUnderstand 請用繁體中文撰寫；essayTitle 與 essayContent 請用英文撰寫）'}
+【文體／題型】${essayType}
+【篇幅與品質要求】${lengthRule}；句型與修辭需達佳句等級，避免空洞套話。
+【使用者提供的題目內容】
+${promptText.trim() ? promptText.trim() : '（使用者未輸入文字，請直接從附上的題目照片／圖片辨識題目內容）'}
+${vaultBlock}
+
+請嚴格輸出以下 JSON 結構：
+{
+  "promptTitle": "精準簡短的題目標題（15字以內）",
+  "promptText": "完整題目內容或圖片情境整理摘要",
+  "promptIntroduction": "【題目介紹】說明這道題目的出題背景、測驗核心能力、文體特徵與閱卷評分關鍵重點（120-220字繁體中文）",
+  "howToUnderstand": "【遇到這種題目該怎麼理解與破題】條列式教學：1. 審題關鍵字與題幹陷阱；2. 思考切入角度；3. 建議段落架構（起承轉合／主題句安排），讓學生遇到類似題目就知道如何下手（180-350字繁體中文）",
+  "essayTitle": "${isZh ? '這篇示範作文的標題' : 'Title of the English Essay'}",
+  "essayContent": "${isZh ? '完整國文示範作文，約 550-650 字，以雙換行分段' : 'Full high-scoring English essay (180-220 words), separated by double newlines'}"
+}`;
+}
+
