@@ -89,6 +89,8 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'vault' | 'inbox'>('vault');
   const [categoryFilter, setCategoryFilter] = useState<VaultCategory | 'all'>('all');
+  const [languageFilter, setLanguageFilter] = useState<'all' | 'zh' | 'en'>('all');
+  const [syncingEnExt, setSyncingEnExt] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -203,11 +205,28 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
     [proposals]
   );
 
+  const itemsWithEnExtToSync = useMemo(
+    () =>
+      knowledgeItems.filter(
+        (item) => item.language === 'zh' && Boolean(item.enApplication?.trim())
+      ),
+    [knowledgeItems]
+  );
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return knowledgeItems
       .filter((item) => {
         if (categoryFilter !== 'all' && item.vaultCategory !== categoryFilter)
+          return false;
+        if (languageFilter === 'zh' && item.language !== 'zh' && item.language !== 'both')
+          return false;
+        if (
+          languageFilter === 'en' &&
+          item.language !== 'en' &&
+          item.language !== 'both' &&
+          !item.enApplication?.trim()
+        )
           return false;
         if (!q) return true;
         return (
@@ -330,13 +349,16 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const effectiveLang: Language | 'both' =
+        fLang === 'zh' && fEnApp.trim() ? 'both' : fLang;
+
       if (editingId) {
         await updateKnowledgeItem(editingId, {
           title: fTitle,
           content: fContent,
           vaultCategory: fVaultCat,
           reviewCategory: fReviewCat,
-          language: fLang,
+          language: effectiveLang,
           tags,
           applicableTopics,
           extensibleArguments,
@@ -345,7 +367,7 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
         });
       } else {
         await createKnowledgeItemWithSchedule(uid, {
-          language: fLang,
+          language: effectiveLang,
           vaultCategory: fVaultCat,
           reviewCategory: fReviewCat,
           title: fTitle,
@@ -365,6 +387,21 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSyncEnExtensions = async () => {
+    if (itemsWithEnExtToSync.length === 0) return;
+    setSyncingEnExt(true);
+    try {
+      for (const item of itemsWithEnExtToSync) {
+        await updateKnowledgeItem(item.id, { language: 'both' });
+      }
+      setBulkNotice(
+        `已將 ${itemsWithEnExtToSync.length} 筆含英文延伸句子的國文素材納入「英文／雙語通用」分類！`
+      );
+    } finally {
+      setSyncingEnExt(false);
     }
   };
 
@@ -486,8 +523,11 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
         const rCat = validReviewCats.includes(raw.reviewCategory as ReviewCategory)
           ? (raw.reviewCategory as ReviewCategory)
           : 'personal_reading';
-        const lang: Language | 'both' =
+        const rawEnApp = String(raw.enApplication || '').trim();
+        const parsedLang: Language | 'both' =
           raw.language === 'en' || raw.language === 'both' ? raw.language : 'zh';
+        const lang: Language | 'both' =
+          parsedLang === 'zh' && rawEnApp ? 'both' : parsedLang;
         await createKnowledgeItemWithSchedule(uid, {
           language: lang,
           vaultCategory: vCat,
@@ -711,15 +751,56 @@ export const KnowledgeVaultView: React.FC<KnowledgeVaultViewProps> = ({
             })}
           </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜尋素材名稱、內容、標籤或適用題目主題..."
-              className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F]"
-            />
+          {itemsWithEnExtToSync.length > 0 && (
+            <div className="p-3 rounded-lg bg-[#F0F4F8] border border-[#CBD5E1] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-[#1E3A5F]">
+                偵測到 <strong>{itemsWithEnExtToSync.length}</strong> 筆國文素材附有英文延伸句子，可一鍵納入英文／雙語通用分類。
+              </span>
+              <button
+                type="button"
+                disabled={syncingEnExt}
+                onClick={handleSyncEnExtensions}
+                className="px-3 py-1.5 rounded-lg bg-[#1E3A5F] text-white font-medium cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {syncingEnExt ? '同步納入中...' : '全部納入英文素材分類'}
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: '全部語科' },
+                  { id: 'zh', label: '國文素材' },
+                  { id: 'en', label: '英文素材（含國文延伸英文句）' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setLanguageFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition ${
+                    languageFilter === tab.id
+                      ? 'bg-[#1E3A5F] text-white border-[#1E3A5F]'
+                      : 'bg-white text-[#52525B] border-[#E5E4DF] hover:border-[#A1A1AA]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜尋素材名稱、內容、標籤或適用題目主題..."
+                className="w-full pl-10 pr-4 py-2 text-sm bg-white border border-[#E5E4DF] rounded-lg focus:outline-none focus:border-[#1E3A5F]"
+              />
+            </div>
           </div>
 
           {filteredItems.length === 0 ? (

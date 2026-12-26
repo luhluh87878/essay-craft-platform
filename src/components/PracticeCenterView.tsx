@@ -345,7 +345,12 @@ export const PracticeCenterView: React.FC<PracticeCenterViewProps> = ({
 
   const relevantVaultCount = useMemo(() => {
     const lang = activeEssay?.language || language;
-    return knowledgeItems.filter((k) => k.language === lang || k.language === 'both').length;
+    return knowledgeItems.filter(
+      (k) =>
+        k.language === lang ||
+        k.language === 'both' ||
+        (lang === 'en' && Boolean(k.enApplication?.trim()))
+    ).length;
   }, [knowledgeItems, activeEssay?.language, language]);
 
   const reviewPromptText = useMemo(() => {

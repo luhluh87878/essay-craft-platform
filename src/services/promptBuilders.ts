@@ -28,7 +28,12 @@ function vaultSummaryBlock(
 ): string {
   if (!knowledgeItems || knowledgeItems.length === 0) return '';
   const relevant = knowledgeItems
-    .filter((k) => k.language === language || k.language === 'both')
+    .filter(
+      (k) =>
+        k.language === language ||
+        k.language === 'both' ||
+        (language === 'en' && Boolean(k.enApplication?.trim()))
+    )
     .slice(0, 25);
   if (relevant.length === 0) return '';
 
@@ -42,7 +47,11 @@ function vaultSummaryBlock(
   const lines = relevant.map((k, idx) => {
     const snippet = k.content.replace(/\s+/g, ' ').trim().slice(0, 180);
     const topics = k.applicableTopics?.length ? `｜適用主題：${k.applicableTopics.slice(0, 4).join('、')}` : '';
-    return `${idx + 1}. [${catLabels[k.vaultCategory] || k.vaultCategory}] ${k.title}${topics}\n   內容：${snippet}${k.content.length > 180 ? '…' : ''}`;
+    const enExt =
+      language === 'en' && k.enApplication?.trim()
+        ? `\n   英文延伸句子／應用：${k.enApplication.replace(/\s+/g, ' ').trim().slice(0, 220)}`
+        : '';
+    return `${idx + 1}. [${catLabels[k.vaultCategory] || k.vaultCategory}] ${k.title}${topics}\n   內容：${snippet}${k.content.length > 180 ? '…' : ''}${enExt}`;
   });
 
   if (language === 'zh') {

@@ -106,7 +106,10 @@ export const DashboardProfileView: React.FC<DashboardProfileViewProps> = ({
     .filter((r) => r.language === language)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const langItems = knowledgeItems.filter(
-    (k) => k.language === language || k.language === 'both'
+    (k) =>
+      k.language === language ||
+      k.language === 'both' ||
+      (language === 'en' && Boolean(k.enApplication?.trim()))
   );
   const dueSchedules = reviewSchedules.filter((s) => isDueForReview(s));
   const masteredCount = reviewSchedules.filter((s) => s.status === 'mastered').length;
